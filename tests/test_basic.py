@@ -49,7 +49,7 @@ def test_client_creation():
     """Test that clients can be created"""
     config = PerfSONARConfig(host="test.perfsonar.net")
     client = PerfSONARClient(config)
-    assert client.base_url == "http://test.perfsonar.net/esmond/perfsonar/archive"
+    assert client.base_url == "https://test.perfsonar.net/esmond/perfsonar/archive"
     
     lookup_client = LookupServiceClient("https://lookup.perfsonar.net/lookup")
     assert lookup_client.base_url == "https://lookup.perfsonar.net/lookup"

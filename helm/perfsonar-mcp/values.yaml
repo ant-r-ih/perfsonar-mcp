@@ -55,6 +55,7 @@ affinity: {}
 # perfSONAR Configuration
 config:
   perfsonarHost: "uct2-net1.mwt2.org"
+  archiveUrl: "" # Defaults to https://{perfsonarHost}/esmond/perfsonar/archive
   lookupServiceUrl: "http://35.223.142.206:8090/lookup"
   pschedulerUrl: "" # Defaults to https://{perfsonarHost}/pscheduler
   pschedulerAllowedHosts: "" # Comma-separated extra pScheduler hostnames
@@ -71,6 +72,11 @@ env:
       configMapKeyRef:
         name: perfsonar-mcp-config
         key: perfsonarHost
+  - name: PERFSONAR_ARCHIVE_URL
+    valueFrom:
+      configMapKeyRef:
+        name: perfsonar-mcp-config
+        key: archiveUrl
   - name: LOOKUP_SERVICE_URL
     valueFrom:
       configMapKeyRef:

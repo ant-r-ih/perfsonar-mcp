@@ -53,7 +53,7 @@ class MeasurementMetadata(BaseModel):
     input_source: str = Field(alias="input-source")
     input_destination: str = Field(alias="input-destination")
     tool_name: str = Field(alias="tool-name")
-    subject_type: str
+    subject_type: str = Field(alias="subject-type")
     event_types: List[EventType] = Field(alias="event-types")
     time_duration: Optional[int] = Field(default=None, alias="time-duration")
     ip_transport_protocol: Optional[str] = Field(default=None, alias="ip-transport-protocol")
@@ -63,7 +63,7 @@ class TimeSeriesDataPoint(BaseModel):
     """A single time series data point"""
 
     ts: int  # timestamp
-    val: float  # value
+    val: Union[float, Dict[str, Any]]  # a number, or a histogram or statistics object
 
 
 class MeasurementQueryParams(BaseModel):

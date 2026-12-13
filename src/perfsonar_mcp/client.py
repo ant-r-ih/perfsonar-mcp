@@ -3,6 +3,7 @@ Client for interacting with perfSONAR esmond measurement archive API
 """
 
 import logging
+import os
 from typing import Any, Dict, List, Optional
 
 import httpx
@@ -24,7 +25,11 @@ class PerfSONARClient:
     """Client for perfSONAR esmond API"""
 
     def __init__(self, config: PerfSONARConfig):
-        self.base_url = config.base_url or f"http://{config.host}/esmond/perfsonar/archive"
+        self.base_url = (
+            config.base_url
+            or os.getenv("PERFSONAR_ARCHIVE_URL")
+            or f"https://{config.host}/esmond/perfsonar/archive"
+        ).rstrip("/")
         logger.info(f"Initializing PerfSONARClient with base URL: {self.base_url}")
         self.client = httpx.AsyncClient(
             base_url=self.base_url,
@@ -72,14 +77,50 @@ class PerfSONARClient:
             logger.error(f"Error querying measurements: {str(e)}")
             raise Exception(f"Failed to query measurements: {str(e)}")
 
+    @staticmethod
+    def _data_path(metadata: MeasurementMetadata, params: MeasurementDataParams) -> str:
+        """
+        Return the path, below the archive URL, of an event type's data.
+
+        The path is the one the archive lists in the metadata record, because
+        archives differ in how they name it.
+        """
+        event_type = next(
+            (e for e in metadata.event_types if e.event_type == params.event_type), None
+        )
+        if not event_type:
+            raise ValueError(f"{params.metadata_key} has no {params.event_type} data")
+        uri = event_type.base_uri
+        if params.summary_type and params.summary_window:
+            summaries = event_type.summaries or []
+            # The archive's paths use plurals ("aggregations") of its summary-type names
+            wanted = (params.summary_type.removesuffix("s"), params.summary_window)
+            uri = next(
+                (
+                    s.uri
+                    for s in summaries
+                    if (s.summary_type.removesuffix("s"), s.summary_window) == wanted
+                ),
+                None,
+            )
+            if not uri:
+                listed = ", ".join(f"{s.summary_type}/{s.summary_window}" for s in summaries)
+                raise ValueError(
+                    f"{params.metadata_key} has no {params.summary_type}/{params.summary_window}"
+                    f" summary of {params.event_type}; it has: {listed or 'none'}"
+                )
+        # Listed URIs start with the archive's own path; keep the part from the key on
+        return "/" + uri[uri.index(params.metadata_key) :]
+
     async def get_measurement_data(
-        self, params: MeasurementDataParams
+        self, params: MeasurementDataParams, metadata: Optional[MeasurementMetadata] = None
     ) -> List[TimeSeriesDataPoint]:
         """
         Get measurement data for a specific event type
 
         Args:
             params: Parameters specifying which measurement data to retrieve
+            metadata: The measurement's metadata record, if already fetched
 
         Returns:
             List of time series data points
@@ -87,14 +128,11 @@ class PerfSONARClient:
         logger.info(f"Getting measurement data for event type: {params.event_type}")
         logger.debug(f"Measurement data parameters: {params}")
         try:
-            # Build the URL path
-            path = f"/{params.metadata_key}/{params.event_type}"
-
-            if params.summary_type and params.summary_window:
-                path += f"/{params.summary_type}/{params.summary_window}"
-            else:
-                path += "/base"
-
+            if metadata is None:
+                response = await self.client.get(f"/{params.metadata_key}")
+                response.raise_for_status()
+                metadata = MeasurementMetadata.model_validate(response.json())
+            path = self._data_path(metadata, params)
             logger.debug(f"Request path: {path}")
 
             # Build query params
@@ -158,7 +196,8 @@ class PerfSONARClient:
                     summary_type="averages" if summary_window else None,
                     summary_window=summary_window,
                     time_range=time_range,
-                )
+                ),
+                meta,
             )
 
             results.append(MeasurementResult(metadata=meta, data=data))
@@ -218,7 +257,8 @@ class PerfSONARClient:
                         summary_type="statistics" if summary_window else None,
                         summary_window=summary_window,
                         time_range=time_range,
-                    )
+                    ),
+                    meta,
                 )
 
                 results.append(MeasurementResult(metadata=meta, data=data))
@@ -268,7 +308,8 @@ class PerfSONARClient:
                     summary_type="aggregations" if summary_window else None,
                     summary_window=summary_window,
                     time_range=time_range,
-                )
+                ),
+                meta,
             )
 
             results.append(MeasurementResult(metadata=meta, data=data))

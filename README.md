@@ -44,10 +44,14 @@ export PERFSONAR_HOST=perfsonar.example.com
 Optional:
 
 ```bash
+export PERFSONAR_ARCHIVE_URL=https://archive.example.com/esmond/perfsonar/archive
 export LOOKUP_SERVICE_URL=https://lookup.perfsonar.net/lookup
 export PSCHEDULER_URL=https://perfsonar.example.com/pscheduler
 export PSCHEDULER_ALLOWED_HOSTS=ps1.example.com,ps2.example.com
 ```
+
+The measurement archive is read from `PERFSONAR_ARCHIVE_URL`, which defaults to
+`https://<PERFSONAR_HOST>/esmond/perfsonar/archive`.
 
 pScheduler runs a task on the host it is submitted to, so the scheduling tools
 submit to the supplied source, or to the `PSCHEDULER_URL` host (by default
