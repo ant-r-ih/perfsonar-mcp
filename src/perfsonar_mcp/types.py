@@ -205,6 +205,7 @@ class LatencyTestSpec(BaseModel):
 class RTTTestSpec(BaseModel):
     """Specification for an RTT test"""
 
+    source: Optional[str] = None
     dest: str
     count: Optional[int] = 10
     interval: Optional[str] = "PT1S"

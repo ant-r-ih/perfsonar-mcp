@@ -71,11 +71,37 @@ async def test_schedule_on_base_host_needs_no_allowlist(requests) -> None:
 @pytest.mark.parametrize(
     "call",
     [
+        lambda c: c.schedule_throughput_test(None, "anywhere.example"),
+        lambda c: c.schedule_latency_test(None, "anywhere.example"),
+        lambda c: c.schedule_rtt_test("anywhere.example"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_no_source_runs_on_base_host_not_on_dest(requests, call) -> None:
+    """Without a source the base host leads; dest need not be allowed (or be pScheduler)."""
+    client = PSchedulerClient(BASE)
+    await call(client)
+    assert str(requests[0].url) == "https://base.example/pscheduler/tasks"
+    assert "source" not in __import__("json").loads(requests[0].content)["test"]["spec"]
+
+
+@pytest.mark.asyncio
+async def test_rtt_runs_on_source(requests) -> None:
+    client = PSchedulerClient(BASE, allowed_hosts={"listed.example"})
+    await client.schedule_rtt_test("dest.example", source="listed.example")
+    post = requests[0]
+    assert str(post.url) == "https://listed.example/pscheduler/tasks"
+    spec = __import__("json").loads(post.content)["test"]["spec"]
+    assert spec["source"] == "listed.example" and spec["dest"] == "dest.example"
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
         lambda c: c.schedule_throughput_test("other.example", "dest.example"),
         lambda c: c.schedule_latency_test("other.example", "dest.example"),
-        lambda c: c.schedule_latency_test(None, "other.example"),
-        lambda c: c.schedule_rtt_test("other.example"),
-        lambda c: c.schedule_rtt_test("listed.example/x?"),
+        lambda c: c.schedule_rtt_test("dest.example", source="other.example"),
+        lambda c: c.schedule_rtt_test("dest.example", source="listed.example/x?"),
     ],
 )
 @pytest.mark.asyncio

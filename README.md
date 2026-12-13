@@ -49,9 +49,11 @@ export PSCHEDULER_URL=https://perfsonar.example.com/pscheduler
 export PSCHEDULER_ALLOWED_HOSTS=ps1.example.com,ps2.example.com
 ```
 
-pScheduler only runs a task submitted to the test's source host, so the
-scheduling tools submit to the supplied source (or destination when no source
-is given) and results are read back from that same host. The server only talks
+pScheduler runs a task on the host it is submitted to, so the scheduling tools
+submit to the supplied source, or to the `PSCHEDULER_URL` host (by default
+`PERFSONAR_HOST`) when no source is given; the destination is only the target
+and need not be an allowed host. Results are read back from the host that ran
+the test. The server only talks
 to allowed pScheduler hosts: the `PSCHEDULER_URL` host plus the comma-separated
 hostnames in `PSCHEDULER_ALLOWED_HOSTS`. Scheduling on any other host is
 refused, and status and result URLs must be `https://<allowed host>/pscheduler/...`
@@ -161,7 +163,7 @@ For web-based access, use an MCP client that can send a custom bearer
 ### pScheduler (5)
 - `schedule_throughput_test` - Run throughput test
 - `schedule_latency_test` - Run latency test
-- `schedule_rtt_test` - Run RTT test
+- `schedule_rtt_test` - Run RTT (ping) test from a source
 - `get_test_status` - Check status
 - `get_test_result` - Get results
 

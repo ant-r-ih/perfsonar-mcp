@@ -190,6 +190,10 @@ class PSchedulerClient:
             logger.error(f"Error creating task: {str(e)}")
             raise Exception(f"Failed to create task: {str(e)}")
 
+    def _lead_url(self, lead: Optional[str]) -> str:
+        """pScheduler URL of the host that leads a test: ``lead``, else the base host."""
+        return self._scheduler_url(lead) if lead else self.base_url
+
     async def schedule_throughput_test(
         self,
         source: Optional[str],
@@ -201,7 +205,7 @@ class PSchedulerClient:
         Schedule a throughput test
 
         Args:
-            source: Source host (None for local)
+            source: Source host (None for the base host)
             dest: Destination host
             duration: Test duration in ISO 8601 format (e.g., PT30S for 30 seconds)
             slip: Schedule slip time in ISO 8601 format (e.g., PT10M for 10 minutes)
@@ -213,9 +217,9 @@ class PSchedulerClient:
             f"Scheduling throughput test from {source or 'local'} to {dest} with duration {duration}"
         )
 
-        # Determine which node to schedule on (prefer source if available)
-        scheduler_node = source or dest
-        scheduler_url = self._scheduler_url(scheduler_node)
+        # The task runs on the pScheduler it is submitted to: the source, else
+        # the base host. Submitting it to dest would make dest measure itself.
+        scheduler_url = self._lead_url(source)
         logger.info(f"Using pScheduler at: {scheduler_url}")
 
         test_spec = ThroughputTestSpec(source=source, dest=dest, duration=duration)
@@ -246,7 +250,7 @@ class PSchedulerClient:
         Schedule a latency (one-way delay) test
 
         Args:
-            source: Source host (None for local)
+            source: Source host (None for the base host)
             dest: Destination host
             packet_count: Number of packets to send
             packet_interval: Interval between packets in seconds
@@ -259,9 +263,9 @@ class PSchedulerClient:
             f"Scheduling latency test from {source or 'local'} to {dest} ({packet_count} packets)"
         )
 
-        # Determine which node to schedule on (prefer source if available)
-        scheduler_node = source or dest
-        scheduler_url = self._scheduler_url(scheduler_node)
+        # The task runs on the pScheduler it is submitted to: the source, else
+        # the base host. Submitting it to dest would make dest measure itself.
+        scheduler_url = self._lead_url(source)
         logger.info(f"Using pScheduler at: {scheduler_url}")
 
         test_spec = LatencyTestSpec(
@@ -283,7 +287,7 @@ class PSchedulerClient:
             await client.close()
 
     async def schedule_rtt_test(
-        self, dest: str, count: int = 10, slip: str = "PT10M"
+        self, dest: str, count: int = 10, slip: str = "PT10M", source: Optional[str] = None
     ) -> PSchedulerTaskResponse:
         """
         Schedule an RTT (round-trip time) test
@@ -298,11 +302,12 @@ class PSchedulerClient:
         """
         logger.info(f"Scheduling RTT test to {dest} ({count} pings)")
 
-        # For RTT tests, schedule on the destination since it measures from local to dest
-        scheduler_url = self._scheduler_url(dest)
+        # Ping from the source, else from the base host. (Submitting it to dest
+        # made dest ping itself.)
+        scheduler_url = self._lead_url(source)
         logger.info(f"Using pScheduler at: {scheduler_url}")
 
-        test_spec = RTTTestSpec(dest=dest, count=count)
+        test_spec = RTTTestSpec(source=source, dest=dest, count=count)
 
         task_request = PSchedulerTaskRequest(
             test=PSchedulerTestSpec(type="rtt", spec=test_spec.model_dump(exclude_none=True)),

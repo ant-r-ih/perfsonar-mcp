@@ -373,18 +373,20 @@ async def schedule_rtt_test(
     dest: str,
     count: int = 10,
     slip: str = "PT10M",
+    source: Optional[str] = None,
 ) -> str:
-    """Schedule an RTT (ping) test using pScheduler.
+    """Schedule an RTT (ping) test from source to dest using pScheduler.
 
     Args:
         dest: Destination host for the test
         count: Number of pings (default: 10)
         slip: Schedule slip time in ISO 8601 format (e.g., 'PT10M' for 10 minutes)
+        source: Host that sends the pings (default: the configured perfSONAR host)
 
     Returns:
         JSON string with test details including run URL for status checks
     """
-    result = await pscheduler_client.schedule_rtt_test(dest, count, slip)
+    result = await pscheduler_client.schedule_rtt_test(dest, count, slip, source=source)
     return json.dumps(result.model_dump(), indent=2)
 
 
