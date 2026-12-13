@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 """
-Main entry point for perfSONAR MCP server
+Main entry point for perfSONAR MCP server over stdio
+
+Runs the same server as the web transports (perfsonar_mcp.fastmcp_server), so
+stdio and HTTP/SSE offer the same tools. stdio is local: no authentication.
 """
 
-import asyncio
 import logging
 import sys
-
-from perfsonar_mcp.server import PerfSONARMCPServer
 
 
 def main():
     """Main entry point"""
-    # Configure logging to stderr for MCP compatibility
+    # Logging must go to stderr: stdout carries the MCP protocol.
     logging.basicConfig(
         level=logging.DEBUG,
         format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
@@ -21,9 +21,10 @@ def main():
     logger = logging.getLogger(__name__)
 
     try:
-        logger.info("Starting perfSONAR MCP server")
-        server = PerfSONARMCPServer()
-        asyncio.run(server.run())
+        logger.info("Starting perfSONAR MCP server (stdio)")
+        from perfsonar_mcp.fastmcp_server import mcp
+
+        mcp.run(transport="stdio", show_banner=False)
     except KeyboardInterrupt:
         logger.info("Received keyboard interrupt, shutting down")
         sys.stderr.write("\nShutting down...\n")

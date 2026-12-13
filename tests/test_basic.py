@@ -17,12 +17,10 @@ from perfsonar_mcp.pscheduler import PSchedulerClient
 def test_imports():
     """Test that all modules can be imported"""
     from perfsonar_mcp import (
-        PerfSONARMCPServer,
         PerfSONARClient,
         LookupServiceClient,
         PSchedulerClient,
     )
-    assert PerfSONARMCPServer is not None
     assert PerfSONARClient is not None
     assert LookupServiceClient is not None
     assert PSchedulerClient is not None
