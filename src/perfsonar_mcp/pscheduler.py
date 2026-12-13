@@ -12,6 +12,7 @@ from urllib.parse import unquote, urlsplit
 
 import httpx
 
+from .results import measurement
 from .tls import tls_verify
 from .types import (
     LatencyTestSpec,
@@ -26,6 +27,29 @@ from .types import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Seconds to wait for the first run of a new task. A test with a remote
+# participant (throughput, latency) is only scheduled after the lead has
+# agreed a time with it, which took over 5 s with a busy node 166 ms away.
+RUN_WAIT = 30.0
+
+# Default slip for throughput: busy nodes (a public node runs a throughput
+# test every few minutes) need a wide window, or pScheduler gives up with
+# "too many scheduling conflicts" (a nonstart run).
+THROUGHPUT_SLIP = "PT30M"
+
+# Run states that never get a result
+NO_RESULT_STATES = ("nonstart", "missed", "canceled", "preempted")
+
+
+def _to_result(data: Dict[str, Any]) -> PSchedulerResult:
+    """A PSchedulerResult from a merged result: envelope fields plus the measurement."""
+    return PSchedulerResult(
+        succeeded=bool(data.get("succeeded")),
+        error=data.get("error"),
+        diags=data.get("diags"),
+        result=measurement(data),
+    )
 
 _HOSTNAME = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*")
 
@@ -159,7 +183,7 @@ class PSchedulerClient:
         await self.client.aclose()
 
     async def create_task(
-        self, task_request: PSchedulerTaskRequest, run_wait: float = 5.0
+        self, task_request: PSchedulerTaskRequest, run_wait: float = RUN_WAIT
     ) -> PSchedulerTaskResponse:
         """
         Create a new pScheduler task
@@ -167,7 +191,8 @@ class PSchedulerClient:
         Args:
             task_request: The task request specification
             run_wait: Seconds to wait for pScheduler to schedule the first run
-                (its URL is returned as ``run``); 0 to not wait
+                (its URL is returned as ``run``); 0 to not wait. With a remote
+                participant this takes a while: the lead asks it for free time.
 
         Returns:
             Task response with task URL and, when available, the first run URL
@@ -254,7 +279,7 @@ class PSchedulerClient:
         source: Optional[str],
         dest: str,
         duration: str = "PT30S",
-        slip: str = "PT10M",
+        slip: str = THROUGHPUT_SLIP,
         reference: Optional[Dict[str, Any]] = None,
     ) -> PSchedulerTaskResponse:
         """
@@ -454,18 +479,43 @@ class PSchedulerClient:
         task_info = await self.get_task_info(task_url)
         return task_info.get("detail", {}).get("runs", [])
 
+    async def _resolve_run(self, url: str) -> Optional[str]:
+        """A trusted run URL: ``url`` itself, or a task's latest run; None if it has none yet."""
+        url = self._trusted_url(url)
+        if "/tasks/" not in url or "/runs/" in url:
+            return url
+        runs_url = self._trusted_url(f"{url.rstrip('/')}/runs")
+        logger.info(f"Fetching runs list from: {runs_url}")
+        response = await self.client.get(runs_url, follow_redirects=False)
+        if response.status_code == 404:
+            logger.info("No runs found for task yet")
+            return None
+        response.raise_for_status()
+        runs = response.json()
+        if isinstance(runs, dict) and "runs" in runs:
+            runs = runs.get("runs", [])
+        if not runs:
+            logger.info("No runs returned for task")
+            return None
+        # Use the most recent run; relative run paths belong to the task's scheduler
+        run_url = self._trusted_url(runs[-1], self._scheduler_base(url))
+        logger.info(f"Using run URL: {run_url}")
+        return run_url
+
     async def get_run_status(self, run_url: str) -> PSchedulerRunStatus:
         """
         Get status of a specific run
 
         Args:
-            run_url: Full URL or path to the run
+            run_url: Full URL or path to the run, or a task URL for its latest run
 
         Returns:
-            Run status information
+            Run status information (state "unscheduled" if a task has no run yet)
         """
         logger.debug(f"Getting run status: {run_url}")
-        run_url = self._trusted_url(run_url)
+        run_url = await self._resolve_run(run_url)
+        if run_url is None:
+            return PSchedulerRunStatus(state="unscheduled", state_display="No run scheduled yet")
         try:
             response = await self.client.get(run_url, follow_redirects=False)
             response.raise_for_status()
@@ -494,29 +544,19 @@ class PSchedulerClient:
             Test result or None if not available yet
         """
         logger.debug(f"Getting result for run: {run_url}")
-        run_url = self._trusted_url(run_url)
-
-        # If a task URL was provided, resolve it to the most recent run
-        if "/tasks/" in run_url and "/runs/" not in run_url:
-            runs_url = self._trusted_url(f"{run_url}/runs")
-            logger.info(f"Fetching runs list from: {runs_url}")
-            response = await self.client.get(runs_url, follow_redirects=False)
-            if response.status_code == 404:
-                logger.info("No runs found for task yet")
-                return None
-            response.raise_for_status()
-            runs = response.json()
-            if isinstance(runs, dict) and "runs" in runs:
-                runs = runs.get("runs", [])
-            if not runs:
-                logger.info("No runs returned for task")
-                return None
-            # Use the most recent run; relative run paths belong to the task's scheduler
-            run_url = self._trusted_url(runs[-1], self._scheduler_base(run_url))
-            logger.info(f"Using run URL: {run_url}")
+        run_url = await self._resolve_run(run_url)
+        if run_url is None:
+            return None
 
         status = await self.get_run_status(run_url)
-        logger.info(f"Run status response: {status.model_dump()}")
+        logger.info(f"Run state: {status.state}")
+
+        if status.state in NO_RESULT_STATES and not status.result:
+            # It will never have a result; say why instead of "not completed yet"
+            return PSchedulerResult(
+                succeeded=False,
+                error=status.errors or f"Run {status.state_display or status.state}",
+            )
 
         if status.state not in ["finished", "failed"]:
             if status.result:
@@ -527,7 +567,7 @@ class PSchedulerClient:
 
         if status.result:
             logger.info("Test result available in status")
-            return PSchedulerResult.model_validate(status.result)
+            return _to_result(status.result)
 
         # Fallback: try the /result endpoint directly
         result_url = run_url
@@ -544,7 +584,7 @@ class PSchedulerClient:
             response.raise_for_status()
             data = response.json()
             logger.info("Test result available from /result endpoint")
-            return PSchedulerResult.model_validate(data)
+            return _to_result(data)
         except httpx.HTTPStatusError as e:
             logger.error(f"HTTP error getting result: {e.response.status_code}")
             raise Exception(

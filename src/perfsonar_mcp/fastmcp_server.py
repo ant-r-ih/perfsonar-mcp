@@ -31,8 +31,10 @@ from perfsonar_mcp.auth import auth_mode, oidc_auth_from_env, token_user
 from perfsonar_mcp.archive import ArchiveClient
 from perfsonar_mcp.client import PerfSONARClient
 from perfsonar_mcp.lookup import LookupServiceClient
-from perfsonar_mcp.pscheduler import PSchedulerClient, parse_allowed_hosts
+from perfsonar_mcp.pscheduler import THROUGHPUT_SLIP, PSchedulerClient, parse_allowed_hosts
+from perfsonar_mcp.results import summarize
 from perfsonar_mcp.types import (
+    PSchedulerTaskResponse,
     MeasurementDataParams,
     MeasurementQueryParams,
     PerfSONARConfig,
@@ -411,6 +413,17 @@ async def find_pscheduler_services(
 # pScheduler Tools
 
 
+def _scheduled(result: PSchedulerTaskResponse) -> str:
+    """The scheduling response, with what to do when the run is not known yet."""
+    data = result.model_dump()
+    if not result.run:
+        data["note"] = (
+            "pScheduler has not scheduled the run yet; pass the task URL to "
+            "get_test_status or get_test_result."
+        )
+    return json.dumps(data, indent=2)
+
+
 def _requester(tool: str, **args: Any) -> dict:
     """Log who called a write tool and return the task reference that records it."""
     try:
@@ -429,7 +442,7 @@ async def schedule_throughput_test(
     dest: str,
     source: Optional[str] = None,
     duration: str = "PT30S",
-    slip: str = "PT10M",
+    slip: str = THROUGHPUT_SLIP,
 ) -> str:
     """Schedule a throughput test using pScheduler.
 
@@ -437,16 +450,17 @@ async def schedule_throughput_test(
         dest: Destination host for the test
         source: Optional source host (if not specified, uses pScheduler host)
         duration: Test duration in ISO 8601 format (e.g., 'PT30S' for 30 seconds)
-        slip: Schedule slip time in ISO 8601 format (e.g., 'PT10M' for 10 minutes)
+        slip: How long pScheduler may delay the start to find a time free on
+            both hosts, ISO 8601 (default 'PT30M'; busy public nodes need it)
 
     Returns:
-        JSON string with test details including run URL for status checks
+        JSON with the task URL and the run URL for status checks
     """
     ref = _requester("schedule_throughput_test", source=source, dest=dest, duration=duration)
     result = await pscheduler_client.schedule_throughput_test(
         source, dest, duration, slip, reference=ref
     )
-    return json.dumps(result.model_dump(), indent=2)
+    return _scheduled(result)
 
 
 @mcp.tool()
@@ -467,13 +481,13 @@ async def schedule_latency_test(
         slip: Schedule slip time in ISO 8601 format (e.g., 'PT10M' for 10 minutes)
 
     Returns:
-        JSON string with test details including run URL for status checks
+        JSON with the task URL and the run URL for status checks
     """
     ref = _requester("schedule_latency_test", source=source, dest=dest, packetCount=packetCount)
     result = await pscheduler_client.schedule_latency_test(
         source, dest, packetCount, packetInterval, slip, reference=ref
     )
-    return json.dumps(result.model_dump(), indent=2)
+    return _scheduled(result)
 
 
 @mcp.tool()
@@ -492,13 +506,13 @@ async def schedule_rtt_test(
         source: Host that sends the pings (default: the configured perfSONAR host)
 
     Returns:
-        JSON string with the task URL and the run URL for status checks
+        JSON with the task URL and the run URL for status checks
     """
     ref = _requester("schedule_rtt_test", source=source, dest=dest, count=count)
     result = await pscheduler_client.schedule_rtt_test(
         dest, count, slip, source=source, reference=ref
     )
-    return json.dumps(result.model_dump(), indent=2)
+    return _scheduled(result)
 
 
 @mcp.tool()
@@ -515,11 +529,11 @@ async def schedule_trace_test(
         slip: Schedule slip time in ISO 8601 format (e.g., 'PT10M' for 10 minutes)
 
     Returns:
-        JSON string with the task URL and the run URL for status checks
+        JSON with the task URL and the run URL for status checks
     """
     ref = _requester("schedule_trace_test", source=source, dest=dest)
     result = await pscheduler_client.schedule_trace_test(dest, source, slip, reference=ref)
-    return json.dumps(result.model_dump(), indent=2)
+    return _scheduled(result)
 
 
 @mcp.tool(annotations={"readOnlyHint": True})
@@ -558,30 +572,48 @@ async def get_test_status(runUrl: str) -> str:
     """Get status of a pScheduler test run.
 
     Args:
-        runUrl: Run URL from test scheduling response
+        runUrl: Run URL from the scheduling response, or the task URL for its
+            latest run (use it when the response had no run URL yet)
 
     Returns:
-        JSON string with test status information
+        JSON with the state; "errors" says why a run failed or never started
+        (state "nonstart": e.g. no time free on both hosts within the slip)
     """
-    result = await pscheduler_client.get_run_status(runUrl)
-    return json.dumps(result.model_dump(by_alias=True), indent=2)
+    status = await pscheduler_client.get_run_status(runUrl)
+    data = status.model_dump(by_alias=True, exclude={"result"}, exclude_none=True)
+    if status.state == "nonstart" and "conflict" in (status.errors or ""):
+        data["hint"] = "Schedule it again with a longer slip, or a shorter duration."
+    return json.dumps(data, indent=2)
 
 
 @mcp.tool()
-async def get_test_result(runUrl: str) -> str:
+async def get_test_result(runUrl: str, full: bool = False) -> str:
     """Get result of a completed pScheduler test.
 
     Args:
-        runUrl: Run URL from test scheduling response
+        runUrl: Run URL from the scheduling response, or the task URL for its latest run
+        full: Also return the tool's full measurement (all intervals, packets, hops)
 
     Returns:
-        JSON string with test results, or message if test not completed yet
+        JSON with "succeeded" and a short "summary" (throughput in Mbps as
+        received, RTT/latency in ms, trace hops); "error" and the tool's
+        "diags" if it failed; or a message if the test has not completed yet
     """
     result = await pscheduler_client.get_result(runUrl)
-    if result:
-        return json.dumps(result.model_dump(), indent=2)
-    else:
+    if not result:
         return json.dumps({"message": "Test not completed yet"})
+    data: dict = {"succeeded": result.succeeded}
+    if result.error:
+        data["error"] = result.error
+    if not result.succeeded and result.diags:
+        # The tool's own output says why; it is only needed when it failed
+        data["diags"] = result.diags[-2000:]
+    summary = summarize(result.result or {})
+    if summary:
+        data["summary"] = summary
+    if result.result and (full or not summary):
+        data["result"] = result.result
+    return json.dumps(data, indent=2)
 
 
 # Resources

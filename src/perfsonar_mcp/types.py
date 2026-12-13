@@ -4,7 +4,7 @@ Type definitions for perfSONAR MCP server
 
 from typing import Any, Dict, List, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 
 # Configuration types
@@ -166,13 +166,18 @@ class PSchedulerRunStatus(BaseModel):
 
     model_config = ConfigDict(populate_by_name=True)
 
-    run: Optional[str] = None  # Run URL
-    task: Optional[str] = None  # Task URL
-    state: Optional[str] = None  # pending, running, finished, failed, etc.
+    # pScheduler calls them href and task-href
+    run: Optional[str] = Field(default=None, validation_alias=AliasChoices("run", "href"))
+    task: Optional[str] = Field(default=None, validation_alias=AliasChoices("task", "task-href"))
+    state: Optional[str] = None  # pending, running, finished, failed, nonstart, etc.
     state_display: Optional[str] = Field(default=None, alias="state-display")
     start_time: Optional[str] = Field(default=None, alias="start-time")
     end_time: Optional[str] = Field(default=None, alias="end-time")
-    result: Optional[Dict[str, Any]] = None
+    # Why a run failed or never started, e.g. "Gave up after too many scheduling conflicts."
+    errors: Optional[str] = None
+    result: Optional[Dict[str, Any]] = Field(
+        default=None, validation_alias=AliasChoices("result", "result-merged")
+    )
 
 
 class PSchedulerResult(BaseModel):
@@ -181,7 +186,7 @@ class PSchedulerResult(BaseModel):
     succeeded: bool
     error: Optional[str] = None
     diags: Optional[str] = None
-    result: Optional[Dict[str, Any]] = None
+    result: Optional[Dict[str, Any]] = None  # the measurement, without the envelope above
 
 
 class ThroughputTestSpec(BaseModel):
