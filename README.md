@@ -159,9 +159,9 @@ For web-based access, use an MCP client that can send a custom bearer
 - `find_pscheduler_services` - Find pScheduler
 
 ### pScheduler (5)
-- `schedule_throughput_test` - Run throughput test
-- `schedule_latency_test` - Run latency test
-- `schedule_rtt_test` - Run RTT test
+- `schedule_throughput_test` - Run throughput test (`ipVersion` 4/6, `parallel` 1-16 streams)
+- `schedule_latency_test` - Run latency test (`ipVersion`)
+- `schedule_rtt_test` - Run RTT test (`ipVersion`)
 - `get_test_status` - Check status
 - `get_test_result` - Get results
 

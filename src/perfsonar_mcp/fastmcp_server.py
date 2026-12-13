@@ -10,10 +10,11 @@ import os
 import re
 import sys
 from contextlib import asynccontextmanager
-from typing import Any, Optional
+from typing import Annotated, Any, Optional
 
 from fastmcp import FastMCP
 from fastmcp.server.http import StarletteWithLifespan
+from pydantic import Field
 from starlette.datastructures import Headers
 from starlette.responses import Response
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -29,6 +30,8 @@ from perfsonar_mcp.client import PerfSONARClient
 from perfsonar_mcp.lookup import LookupServiceClient
 from perfsonar_mcp.pscheduler import PSchedulerClient, parse_allowed_hosts
 from perfsonar_mcp.types import (
+    MAX_PARALLEL_STREAMS,
+    IPVersion,
     MeasurementDataParams,
     MeasurementQueryParams,
     PerfSONARConfig,
@@ -326,19 +329,28 @@ async def schedule_throughput_test(
     source: Optional[str] = None,
     duration: str = "PT30S",
     slip: str = "PT10M",
+    ipVersion: Optional[IPVersion] = None,
+    parallel: Optional[Annotated[int, Field(ge=1, le=MAX_PARALLEL_STREAMS)]] = None,
 ) -> str:
     """Schedule a throughput test using pScheduler.
+
+    On a long path one TCP stream is often limited by the receiver's window
+    (window / RTT); parallel streams show what the path itself can carry.
 
     Args:
         dest: Destination host for the test
         source: Optional source host (if not specified, uses pScheduler host)
         duration: Test duration in ISO 8601 format (e.g., 'PT30S' for 30 seconds)
         slip: Schedule slip time in ISO 8601 format (e.g., 'PT10M' for 10 minutes)
+        ipVersion: 4 or 6 to restrict the test to IPv4 or IPv6 (default: as the names resolve)
+        parallel: Number of parallel TCP streams, 1-16 (default: the tool's, one)
 
     Returns:
         JSON string with test details including run URL for status checks
     """
-    result = await pscheduler_client.schedule_throughput_test(source, dest, duration, slip)
+    result = await pscheduler_client.schedule_throughput_test(
+        source, dest, duration, slip, ip_version=ipVersion, parallel=parallel
+    )
     return json.dumps(result.model_dump(), indent=2)
 
 
@@ -349,6 +361,7 @@ async def schedule_latency_test(
     packetCount: int = 600,
     packetInterval: float = 0.1,
     slip: str = "PT10M",
+    ipVersion: Optional[IPVersion] = None,
 ) -> str:
     """Schedule a latency test using pScheduler.
 
@@ -358,12 +371,13 @@ async def schedule_latency_test(
         packetCount: Number of packets to send (default: 600)
         packetInterval: Interval between packets in seconds (default: 0.1)
         slip: Schedule slip time in ISO 8601 format (e.g., 'PT10M' for 10 minutes)
+        ipVersion: 4 or 6 to restrict the test to IPv4 or IPv6 (default: as the names resolve)
 
     Returns:
         JSON string with test details including run URL for status checks
     """
     result = await pscheduler_client.schedule_latency_test(
-        source, dest, packetCount, packetInterval, slip
+        source, dest, packetCount, packetInterval, slip, ip_version=ipVersion
     )
     return json.dumps(result.model_dump(), indent=2)
 
@@ -373,6 +387,7 @@ async def schedule_rtt_test(
     dest: str,
     count: int = 10,
     slip: str = "PT10M",
+    ipVersion: Optional[IPVersion] = None,
 ) -> str:
     """Schedule an RTT (ping) test using pScheduler.
 
@@ -380,11 +395,12 @@ async def schedule_rtt_test(
         dest: Destination host for the test
         count: Number of pings (default: 10)
         slip: Schedule slip time in ISO 8601 format (e.g., 'PT10M' for 10 minutes)
+        ipVersion: 4 or 6 to restrict the test to IPv4 or IPv6 (default: as the names resolve)
 
     Returns:
         JSON string with test details including run URL for status checks
     """
-    result = await pscheduler_client.schedule_rtt_test(dest, count, slip)
+    result = await pscheduler_client.schedule_rtt_test(dest, count, slip, ip_version=ipVersion)
     return json.dumps(result.model_dump(), indent=2)
 
 

@@ -196,6 +196,8 @@ class PSchedulerClient:
         dest: str,
         duration: str = "PT30S",
         slip: str = "PT10M",
+        ip_version: Optional[int] = None,
+        parallel: Optional[int] = None,
     ) -> PSchedulerTaskResponse:
         """
         Schedule a throughput test
@@ -205,6 +207,8 @@ class PSchedulerClient:
             dest: Destination host
             duration: Test duration in ISO 8601 format (e.g., PT30S for 30 seconds)
             slip: Schedule slip time in ISO 8601 format (e.g., PT10M for 10 minutes)
+            ip_version: 4 or 6 to restrict the test to IPv4 or IPv6 (None: as resolved)
+            parallel: Number of parallel TCP streams, 1-16 (None: the tool's default)
 
         Returns:
             Task response
@@ -218,11 +222,13 @@ class PSchedulerClient:
         scheduler_url = self._scheduler_url(scheduler_node)
         logger.info(f"Using pScheduler at: {scheduler_url}")
 
-        test_spec = ThroughputTestSpec(source=source, dest=dest, duration=duration)
+        test_spec = ThroughputTestSpec(
+            source=source, dest=dest, duration=duration, ip_version=ip_version, parallel=parallel
+        )
 
         task_request = PSchedulerTaskRequest(
             test=PSchedulerTestSpec(
-                type="throughput", spec=test_spec.model_dump(exclude_none=True)
+                type="throughput", spec=test_spec.model_dump(by_alias=True, exclude_none=True)
             ),
             schedule={"slip": slip},
         )
@@ -241,6 +247,7 @@ class PSchedulerClient:
         packet_count: int = 600,
         packet_interval: float = 0.1,
         slip: str = "PT10M",
+        ip_version: Optional[int] = None,
     ) -> PSchedulerTaskResponse:
         """
         Schedule a latency (one-way delay) test
@@ -251,6 +258,7 @@ class PSchedulerClient:
             packet_count: Number of packets to send
             packet_interval: Interval between packets in seconds
             slip: Schedule slip time in ISO 8601 format (e.g., PT10M for 10 minutes)
+            ip_version: 4 or 6 to restrict the test to IPv4 or IPv6 (None: as resolved)
 
         Returns:
             Task response
@@ -265,7 +273,11 @@ class PSchedulerClient:
         logger.info(f"Using pScheduler at: {scheduler_url}")
 
         test_spec = LatencyTestSpec(
-            source=source, dest=dest, packet_count=packet_count, packet_interval=packet_interval
+            source=source,
+            dest=dest,
+            packet_count=packet_count,
+            packet_interval=packet_interval,
+            ip_version=ip_version,
         )
 
         task_request = PSchedulerTaskRequest(
@@ -283,7 +295,7 @@ class PSchedulerClient:
             await client.close()
 
     async def schedule_rtt_test(
-        self, dest: str, count: int = 10, slip: str = "PT10M"
+        self, dest: str, count: int = 10, slip: str = "PT10M", ip_version: Optional[int] = None
     ) -> PSchedulerTaskResponse:
         """
         Schedule an RTT (round-trip time) test
@@ -292,6 +304,7 @@ class PSchedulerClient:
             dest: Destination host
             count: Number of pings
             slip: Schedule slip time in ISO 8601 format (e.g., PT10M for 10 minutes)
+            ip_version: 4 or 6 to restrict the test to IPv4 or IPv6 (None: as resolved)
 
         Returns:
             Task response
@@ -302,10 +315,12 @@ class PSchedulerClient:
         scheduler_url = self._scheduler_url(dest)
         logger.info(f"Using pScheduler at: {scheduler_url}")
 
-        test_spec = RTTTestSpec(dest=dest, count=count)
+        test_spec = RTTTestSpec(dest=dest, count=count, ip_version=ip_version)
 
         task_request = PSchedulerTaskRequest(
-            test=PSchedulerTestSpec(type="rtt", spec=test_spec.model_dump(exclude_none=True)),
+            test=PSchedulerTestSpec(
+                type="rtt", spec=test_spec.model_dump(by_alias=True, exclude_none=True)
+            ),
             schedule={"slip": slip},
         )
 
