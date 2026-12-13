@@ -2,9 +2,11 @@
 Client for perfSONAR pScheduler API
 """
 
+import asyncio
 import json
 import logging
 import re
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, FrozenSet, Iterable, List, Optional
 from urllib.parse import unquote, urlsplit
 
@@ -20,6 +22,7 @@ from .types import (
     PSchedulerTestSpec,
     RTTTestSpec,
     ThroughputTestSpec,
+    TraceTestSpec,
 )
 
 logger = logging.getLogger(__name__)
@@ -194,49 +197,59 @@ class PSchedulerClient:
         """pScheduler URL of the host that leads a test: ``lead``, else the base host."""
         return self._scheduler_url(lead) if lead else self.base_url
 
+    async def _schedule(
+        self,
+        test_type: str,
+        spec: Dict[str, Any],
+        lead: Optional[str],
+        slip: str,
+        reference: Optional[Dict[str, Any]],
+    ) -> PSchedulerTaskResponse:
+        scheduler_url = self._lead_url(lead)
+        logger.info(f"Using pScheduler at: {scheduler_url}")
+        task_request = PSchedulerTaskRequest(
+            test=PSchedulerTestSpec(type=test_type, spec=spec),
+            schedule={"slip": slip},
+            reference=reference,
+        )
+        # A temporary client for this scheduler, limited to the same hosts
+        client = PSchedulerClient(scheduler_url, self.allowed_hosts)
+        try:
+            return await client.create_task(task_request)
+        finally:
+            await client.close()
+
     async def schedule_throughput_test(
         self,
         source: Optional[str],
         dest: str,
         duration: str = "PT30S",
         slip: str = "PT10M",
+        reference: Optional[Dict[str, Any]] = None,
     ) -> PSchedulerTaskResponse:
         """
         Schedule a throughput test
+
+        The task is submitted to the source's pScheduler, or to the base host
+        when no source is given (the base host is then the sender).
 
         Args:
             source: Source host (None for the base host)
             dest: Destination host
             duration: Test duration in ISO 8601 format (e.g., PT30S for 30 seconds)
             slip: Schedule slip time in ISO 8601 format (e.g., PT10M for 10 minutes)
+            reference: Free-form JSON stored with the task (e.g. who asked for it)
 
         Returns:
             Task response
         """
         logger.info(
-            f"Scheduling throughput test from {source or 'local'} to {dest} with duration {duration}"
+            f"Scheduling throughput test from {source or 'base host'} to {dest} with duration {duration}"
         )
-
-        # The task runs on the pScheduler it is submitted to: the source, else
-        # the base host. Submitting it to dest would make dest measure itself.
-        scheduler_url = self._lead_url(source)
-        logger.info(f"Using pScheduler at: {scheduler_url}")
-
-        test_spec = ThroughputTestSpec(source=source, dest=dest, duration=duration)
-
-        task_request = PSchedulerTaskRequest(
-            test=PSchedulerTestSpec(
-                type="throughput", spec=test_spec.model_dump(exclude_none=True)
-            ),
-            schedule={"slip": slip},
+        spec = ThroughputTestSpec(source=source, dest=dest, duration=duration)
+        return await self._schedule(
+            "throughput", spec.model_dump(exclude_none=True), source, slip, reference
         )
-
-        # Create a temporary client for this specific scheduler
-        client = PSchedulerClient(scheduler_url)
-        try:
-            return await client.create_task(task_request)
-        finally:
-            await client.close()
 
     async def schedule_latency_test(
         self,
@@ -245,6 +258,7 @@ class PSchedulerClient:
         packet_count: int = 600,
         packet_interval: float = 0.1,
         slip: str = "PT10M",
+        reference: Optional[Dict[str, Any]] = None,
     ) -> PSchedulerTaskResponse:
         """
         Schedule a latency (one-way delay) test
@@ -255,71 +269,122 @@ class PSchedulerClient:
             packet_count: Number of packets to send
             packet_interval: Interval between packets in seconds
             slip: Schedule slip time in ISO 8601 format (e.g., PT10M for 10 minutes)
+            reference: Free-form JSON stored with the task
 
         Returns:
             Task response
         """
         logger.info(
-            f"Scheduling latency test from {source or 'local'} to {dest} ({packet_count} packets)"
+            f"Scheduling latency test from {source or 'base host'} to {dest} ({packet_count} packets)"
         )
-
-        # The task runs on the pScheduler it is submitted to: the source, else
-        # the base host. Submitting it to dest would make dest measure itself.
-        scheduler_url = self._lead_url(source)
-        logger.info(f"Using pScheduler at: {scheduler_url}")
-
-        test_spec = LatencyTestSpec(
+        spec = LatencyTestSpec(
             source=source, dest=dest, packet_count=packet_count, packet_interval=packet_interval
         )
-
-        task_request = PSchedulerTaskRequest(
-            test=PSchedulerTestSpec(
-                type="latency", spec=test_spec.model_dump(by_alias=True, exclude_none=True)
-            ),
-            schedule={"slip": slip},
+        return await self._schedule(
+            "latency", spec.model_dump(by_alias=True, exclude_none=True), source, slip, reference
         )
 
-        # Create a temporary client for this specific scheduler
-        client = PSchedulerClient(scheduler_url)
-        try:
-            return await client.create_task(task_request)
-        finally:
-            await client.close()
-
     async def schedule_rtt_test(
-        self, dest: str, count: int = 10, slip: str = "PT10M", source: Optional[str] = None
+        self,
+        dest: str,
+        count: int = 10,
+        slip: str = "PT10M",
+        source: Optional[str] = None,
+        reference: Optional[Dict[str, Any]] = None,
     ) -> PSchedulerTaskResponse:
         """
-        Schedule an RTT (round-trip time) test
+        Schedule an RTT (round-trip time, ping) test from source to dest
+
+        The ping runs on the source's pScheduler, or on the base host when no
+        source is given. (It used to be submitted to dest, which pinged itself.)
 
         Args:
             dest: Destination host
             count: Number of pings
             slip: Schedule slip time in ISO 8601 format (e.g., PT10M for 10 minutes)
+            source: Host that sends the pings (None for the base host)
+            reference: Free-form JSON stored with the task
 
         Returns:
             Task response
         """
-        logger.info(f"Scheduling RTT test to {dest} ({count} pings)")
-
-        # Ping from the source, else from the base host. (Submitting it to dest
-        # made dest ping itself.)
-        scheduler_url = self._lead_url(source)
-        logger.info(f"Using pScheduler at: {scheduler_url}")
-
-        test_spec = RTTTestSpec(source=source, dest=dest, count=count)
-
-        task_request = PSchedulerTaskRequest(
-            test=PSchedulerTestSpec(type="rtt", spec=test_spec.model_dump(exclude_none=True)),
-            schedule={"slip": slip},
+        logger.info(f"Scheduling RTT test from {source or 'base host'} to {dest} ({count} pings)")
+        spec = RTTTestSpec(source=source, dest=dest, count=count)
+        return await self._schedule(
+            "rtt", spec.model_dump(exclude_none=True), source, slip, reference
         )
 
-        # Create a temporary client for this specific scheduler
-        client = PSchedulerClient(scheduler_url)
-        try:
-            return await client.create_task(task_request)
-        finally:
-            await client.close()
+    async def schedule_trace_test(
+        self,
+        dest: str,
+        source: Optional[str] = None,
+        slip: str = "PT10M",
+        reference: Optional[Dict[str, Any]] = None,
+    ) -> PSchedulerTaskResponse:
+        """
+        Schedule a trace (traceroute) test from source to dest
+
+        Args:
+            dest: Destination host
+            source: Host that runs the trace (None for the base host)
+            slip: Schedule slip time in ISO 8601 format (e.g., PT10M for 10 minutes)
+            reference: Free-form JSON stored with the task
+
+        Returns:
+            Task response
+        """
+        logger.info(f"Scheduling trace test from {source or 'base host'} to {dest}")
+        spec = TraceTestSpec(source=source, dest=dest)
+        return await self._schedule(
+            "trace", spec.model_dump(exclude_none=True), source, slip, reference
+        )
+
+    async def get_schedule(
+        self, host: Optional[str] = None, hours: float = 1.0
+    ) -> List[Dict[str, Any]]:
+        """
+        Runs on a host's pScheduler schedule from now for ``hours`` hours
+
+        Args:
+            host: pScheduler host (None for the base host)
+            hours: How far ahead to look (0 < hours <= 24)
+
+        Returns:
+            One entry per run: start, end, state, test type, participants' spec
+            summary (source, dest) and the task URL
+        """
+        if not 0 < hours <= 24:
+            raise ValueError("hours must be > 0 and <= 24")
+        base = self._lead_url(host)
+        url = self._trusted_url(f"{base}/schedule", base)
+        now = datetime.now(timezone.utc).replace(microsecond=0)
+        params = {
+            "start": now.isoformat(),
+            "end": (now + timedelta(hours=hours)).isoformat(),
+        }
+        response = await self.client.get(url, params=params, follow_redirects=False)
+        response.raise_for_status()
+        entries = []
+        for run in response.json() or []:
+            task = run.get("task") or {}
+            test = task.get("test") or {}
+            spec = test.get("spec") or {}
+            tool = run.get("tool") or task.get("tool")
+            if isinstance(tool, dict):
+                tool = tool.get("name")
+            entries.append(
+                {
+                    "start": run.get("start-time"),
+                    "end": run.get("end-time"),
+                    "state": run.get("state"),
+                    "test": test.get("type"),
+                    "source": spec.get("source"),
+                    "dest": spec.get("dest"),
+                    "tool": tool,
+                    "task": (task.get("href") or run.get("task-href")),
+                }
+            )
+        return entries
 
     async def get_task_info(self, task_url: str) -> Dict[str, Any]:
         """
@@ -474,11 +539,11 @@ class PSchedulerClient:
             True if successfully cancelled
         """
         logger.info(f"Cancelling task: {task_url}")
+        task_url = self._trusted_url(task_url)
+        if not re.search(r"/tasks/[0-9a-fA-F-]{36}/?$", httpx.URL(task_url).path):
+            raise ValueError("Not a pScheduler task URL")
         try:
-            if not task_url.startswith("http"):
-                task_url = f"{self.base_url}{task_url}"
-
-            response = await self.client.delete(task_url)
+            response = await self.client.delete(task_url, follow_redirects=False)
             response.raise_for_status()
 
             logger.info("Task cancelled successfully")
@@ -504,8 +569,6 @@ class PSchedulerClient:
         logger.info(
             f"Waiting for test result, max_wait={max_wait}s, poll_interval={poll_interval}s"
         )
-        import asyncio
-
         waited = 0
         while waited < max_wait:
             result = await self.get_result(run_url)
