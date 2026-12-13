@@ -25,6 +25,7 @@ logging.basicConfig(
     stream=sys.stderr,
 )
 
+from perfsonar_mcp.auth import auth_mode, oidc_auth_from_env
 from perfsonar_mcp.client import PerfSONARClient
 from perfsonar_mcp.lookup import LookupServiceClient
 from perfsonar_mcp.pscheduler import PSchedulerClient, parse_allowed_hosts
@@ -103,7 +104,17 @@ class _BearerAuthMiddleware:
 
 class _AuthenticatedFastMCP(FastMCP):
     def http_app(self, *args: Any, **kwargs: Any) -> StarletteWithLifespan:
-        """Require a bearer token before creating either web transport."""
+        """Require authentication before creating either web transport.
+
+        PERFSONAR_MCP_AUTH_MODE=bearer (default): one shared bearer token.
+        PERFSONAR_MCP_AUTH_MODE=oidc: OpenID Connect login, optionally with a
+        group check (see perfsonar_mcp.auth).
+        """
+        if auth_mode() == "oidc":
+            if self.auth is None:
+                self.auth = oidc_auth_from_env()
+            return super().http_app(*args, **kwargs)
+
         token = os.getenv("PERFSONAR_MCP_AUTH_TOKEN", "")
         if not re.fullmatch(r"[A-Za-z0-9._~+/-]+=*", token):
             raise ValueError("PERFSONAR_MCP_AUTH_TOKEN must be set to a valid bearer token")

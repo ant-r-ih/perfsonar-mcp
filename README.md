@@ -59,6 +59,30 @@ refused, and status and result URLs must be `https://<allowed host>/pscheduler/.
 Entries are bare hostnames: no scheme, port, or path. Redirects, URL
 credentials, query strings, and fragments are not accepted.
 
+### Web transport authentication
+
+```bash
+# Default: one shared bearer token
+export PERFSONAR_MCP_AUTH_MODE=bearer
+export PERFSONAR_MCP_AUTH_TOKEN=$(openssl rand -hex 32)
+
+# Or: OpenID Connect login (authentik, Keycloak, ...)
+export PERFSONAR_MCP_AUTH_MODE=oidc
+export PERFSONAR_MCP_OIDC_CONFIG_URL=https://idp.example.com/application/o/perfsonar-mcp/.well-known/openid-configuration
+export PERFSONAR_MCP_OIDC_CLIENT_ID=perfsonar-mcp
+export PERFSONAR_MCP_OIDC_CLIENT_SECRET=...
+export PERFSONAR_MCP_BASE_URL=https://mcp.example.com       # this server, as clients reach it
+export PERFSONAR_MCP_OIDC_REQUIRED_GROUPS=perfsonar-operators  # optional extra group check
+```
+
+With OIDC this server is the OAuth endpoint for MCP clients (dynamic client
+registration and client ID metadata documents work even when the provider has
+neither), and the provider needs a single confidential client with redirect URI
+`<PERFSONAR_MCP_BASE_URL>/auth/callback` and the authorization code and refresh
+token grants. Without `PERFSONAR_MCP_OIDC_REQUIRED_GROUPS`, who may log in is left
+to the provider (for example an application policy). stdio needs no
+authentication.
+
 HTTPS certificate verification is enabled by default for the archive, lookup service, and
 pScheduler clients. To trust a custom CA, set `PERFSONAR_CA_BUNDLE` to the path of a PEM CA
 bundle; it replaces the default CA bundle. Alternatively, HTTPX's `SSL_CERT_FILE` and
