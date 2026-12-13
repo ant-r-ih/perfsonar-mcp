@@ -52,75 +52,29 @@ async def test_fastmcp_tools_registered():
     
     for tool in expected_tools:
         assert tool in tools_by_name, f"Tool {tool} not found in registered tools"
+    
+    # Verify tools have proper metadata
+    for tool_name in expected_tools:
+        tool = tools_by_name[tool_name]
+        assert hasattr(tool, 'fn'), f"Tool {tool_name} missing function"
+        assert callable(tool.fn), f"Tool {tool_name} function not callable"
 
 
 @pytest.mark.asyncio
 async def test_fastmcp_resources_registered():
-    """Test that resources are registered (esmond backend, the default)"""
+    """Test that resources are registered"""
     from perfsonar_mcp.fastmcp_server import mcp
-
+    
     resources = await mcp.list_resources()
+    
+    # Check that archive resource is registered
     assert any(str(resource.uri) == "perfsonar://archive" for resource in resources)
-
-
-ESMOND_TOOLS = {
-    "query_measurements",
-    "get_measurement_data",
-    "get_throughput",
-    "get_latency",
-    "get_packet_loss",
-    "get_available_event_types",
-}
-OPENSEARCH_TOOLS = {"list_archive_hosts", "get_archive_results"}
-
-
-@pytest.fixture
-def backend(monkeypatch):
-    """Select the archive backend from the environment, restore esmond after."""
-    from perfsonar_mcp import fastmcp_server
-
-    def select(url):
-        if url:
-            monkeypatch.setenv("PERFSONAR_ARCHIVE_URL", url)
-        else:
-            monkeypatch.delenv("PERFSONAR_ARCHIVE_URL", raising=False)
-        return fastmcp_server.select_archive_tools()
-
-    yield select
-    monkeypatch.delenv("PERFSONAR_ARCHIVE_URL", raising=False)
-    fastmcp_server.select_archive_tools()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "url, name, shown, hidden",
-    [
-        (None, "esmond", ESMOND_TOOLS, OPENSEARCH_TOOLS),
-        (" ", "esmond", ESMOND_TOOLS, OPENSEARCH_TOOLS),
-        ("https://archive.example/opensearch", "opensearch", OPENSEARCH_TOOLS, ESMOND_TOOLS),
-    ],
-)
-async def test_archive_tools_follow_the_backend(backend, url, name, shown, hidden):
-    from perfsonar_mcp.fastmcp_server import mcp
-
-    assert backend(url) == name
-    tools = {t.name for t in await mcp.list_tools()}
-    assert shown <= tools
-    assert not (hidden & tools)
-    # pScheduler tools are there with either backend
-    assert {"schedule_rtt_test", "get_schedule", "cancel_test"} <= tools
-    resources = {str(r.uri) for r in await mcp.list_resources()}
-    assert ("perfsonar://archive" in resources) == (name == "esmond")
-
-
-@pytest.mark.asyncio
-async def test_switching_backends_back_and_forth(backend):
-    from perfsonar_mcp.fastmcp_server import mcp
-
-    backend("https://archive.example/opensearch")
-    backend(None)
-    tools = {t.name for t in await mcp.list_tools()}
-    assert ESMOND_TOOLS <= tools and not (OPENSEARCH_TOOLS & tools)
+    
+    # Verify resource has proper metadata
+    for resource in resources:
+        if str(resource.uri) == "perfsonar://archive":
+            assert hasattr(resource, 'fn'), f"Resource {resource.uri} missing function"
+            assert callable(resource.fn), f"Resource {resource.uri} function not callable"
 
 
 def test_fastmcp_main():

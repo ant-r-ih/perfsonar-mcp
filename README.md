@@ -62,24 +62,6 @@ refused, and status and result URLs must be `https://<allowed host>/pscheduler/.
 Entries are bare hostnames: no scheme, port, or path. Redirects, URL
 credentials, query strings, and fragments are not accepted.
 
-### Measurement archive
-
-perfSONAR 5 archives results in OpenSearch; perfSONAR 4 used esmond. The
-archive tools follow the configuration:
-
-```bash
-# perfSONAR 5: OpenSearch tools (list_archive_hosts, get_archive_results)
-export PERFSONAR_ARCHIVE_URL=https://archive.example.com/opensearch
-export PERFSONAR_ARCHIVE_USER=pscheduler_reader      # read-only perfSONAR account
-export PERFSONAR_ARCHIVE_PASSWORD=...                 # from the archive's auth_setup.out
-export PERFSONAR_ARCHIVE_CA_BUNDLE=/path/to/ca.pem    # optional, archive only
-```
-
-Without `PERFSONAR_ARCHIVE_URL` the esmond tools on `PERFSONAR_HOST` are offered
-instead (perfSONAR 4.x). Only one set is offered at a time.
-`PERFSONAR_ARCHIVE_CA_BUNDLE` is for an archive behind a private CA while the
-testpoints use public certificates; without it the settings below apply.
-
 ### Web transport authentication
 
 ```bash
@@ -190,13 +172,9 @@ Add to your `claude_desktop_config.json`:
 For web-based access, use an MCP client that can send a custom bearer
 `Authorization` header. See [Examples](EXAMPLES.md#web-server-setup-ssehttp).
 
-## 🔧 Available Tools
+## 🔧 Available Tools (16)
 
-### Measurement Archive, perfSONAR 5 / OpenSearch (2, with `PERFSONAR_ARCHIVE_URL`)
-- `list_archive_hosts` - Host names as recorded, with result counts
-- `get_archive_results` - Recent throughput / rtt / latencybg / trace results with a summary
-
-### Measurement Archive, perfSONAR 4 / esmond (6, without `PERFSONAR_ARCHIVE_URL`)
+### Measurement Archive (6)
 - `query_measurements` - Search measurements
 - `get_throughput` - Throughput data
 - `get_latency` - Latency data
