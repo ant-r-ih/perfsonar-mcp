@@ -5,7 +5,6 @@ import pytest
 
 from perfsonar_mcp import fastmcp_server, pscheduler
 from perfsonar_mcp.pscheduler import PSchedulerClient, parse_allowed_hosts
-from perfsonar_mcp.server import PerfSONARMCPServer
 
 BASE = "https://base.example/pscheduler"
 TASK_URL = "https://listed.example/pscheduler/tasks/task-1"
@@ -147,17 +146,11 @@ async def test_server_reads_allowlist_from_environment(monkeypatch) -> None:
         )
 
 
-@pytest.mark.asyncio
-async def test_stdio_server_reads_allowlist_from_environment(monkeypatch) -> None:
-    monkeypatch.setenv("PERFSONAR_HOST", "base.example")
-    monkeypatch.delenv("PSCHEDULER_URL", raising=False)
-    monkeypatch.setenv("PSCHEDULER_ALLOWED_HOSTS", "listed.example, two.example")
-    # Handler registration depends on the installed mcp version and is not under test.
-    monkeypatch.setattr(PerfSONARMCPServer, "setup_handlers", lambda self: None)
-    server = PerfSONARMCPServer()
-    try:
-        assert server.pscheduler_client.allowed_hosts == frozenset(
-            {"base.example", "listed.example", "two.example"}
-        )
-    finally:
-        await server.pscheduler_client.close()
+def test_stdio_entry_point_runs_the_fastmcp_server(monkeypatch) -> None:
+    """stdio offers the same server (and tools) as the web transports."""
+    from perfsonar_mcp import __main__ as entry
+
+    calls = []
+    monkeypatch.setattr(fastmcp_server.mcp, "run", lambda **kw: calls.append(kw))
+    entry.main()
+    assert calls == [{"transport": "stdio", "show_banner": False}]

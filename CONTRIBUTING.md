@@ -27,14 +27,14 @@ perfsonar-mcp/
 ├── src/
 │   └── perfsonar_mcp/        # Python implementation
 │       ├── __init__.py       # Package initialization
-│       ├── __main__.py       # Entry point
-│       ├── server.py         # Main MCP server
+│       ├── __main__.py       # stdio entry point (runs fastmcp_server)
+│       ├── fastmcp_server.py # MCP server: tools and resources, all transports
 │       ├── client.py         # Measurement archive client
 │       ├── lookup.py         # Lookup service client
 │       ├── pscheduler.py     # pScheduler client
+│       ├── tls.py            # TLS verification settings
 │       └── types.py          # Type definitions
-├── tests/
-│   └── test_basic.py         # Basic tests
+├── tests/                    # pytest suite
 ├── helm/                     # Kubernetes Helm chart
 ├── .devcontainer/            # VS Code DevContainer
 ├── Dockerfile                # Production Docker image
@@ -122,51 +122,39 @@ Then use an MCP client (like Claude Desktop) to interact with the server.
 
 ## Adding New Tools
 
-To add a new tool to the MCP server:
+Tools and resources are defined once, in `fastmcp_server.py`, and offered on
+every transport (stdio, HTTP and SSE). FastMCP builds each tool's schema from
+the function's signature and docstring.
 
-1. Add method to appropriate client (`client.py`, `lookup.py`, or `pscheduler.py`)
-2. Add tool definition in `server.py` `list_tools()` method
-3. Implement handler in `server.py` `call_tool()` method
-4. Add Pydantic model to `types.py` if needed
-5. Update the README with the new tool documentation
-6. Add tests for the new functionality
+To add a new tool:
+
+1. Add a method to the appropriate client (`client.py`, `lookup.py`, or `pscheduler.py`)
+2. Add an `@mcp.tool()` function to `fastmcp_server.py` that calls it
+3. Add a Pydantic model to `types.py` if needed
+4. Update the README with the new tool documentation
+5. Add tests for the new functionality
 
 Example:
 ```python
-# 1. Add to types.py
-class MyNewToolParams(BaseModel):
-    param1: str = Field(description="Description of param1")
-    param2: Optional[int] = Field(default=None, description="Description of param2")
+@mcp.tool()
+async def my_new_tool(param1: str, param2: Optional[int] = None) -> str:
+    """What this tool does.
 
-# 2. Add to server.py list_tools()
-Tool(
-    name="my_new_tool",
-    description="What this tool does",
-    inputSchema={
-        "type": "object",
-        "properties": {
-            "param1": {"type": "string", "description": "..."},
-            "param2": {"type": "number", "description": "..."}
-        },
-        "required": ["param1"]
-    }
-)
+    Args:
+        param1: Description of param1
+        param2: Description of param2
 
-# 3. Implement handler in call_tool()
-elif name == "my_new_tool":
-    params = MyNewToolParams(**arguments)
-    result = await self.client.my_new_method(params.param1, params.param2)
-    return CallToolResult(
-        content=[TextContent(type="text", text=json.dumps(result))]
-    )
+    Returns:
+        JSON string with the result
+    """
+    result = await pscheduler_client.my_new_method(param1, param2)
+    return json.dumps(result, indent=2)
 ```
 
 ## Adding New Resources
 
-To add a new resource:
-
-1. Add the resource to the `list_resources()` method
-2. Implement the read logic in the `read_resource()` method
+To add a new resource, add an `@mcp.resource("perfsonar://...")` function to
+`fastmcp_server.py` that returns its content.
 
 ## perfSONAR API Coverage
 

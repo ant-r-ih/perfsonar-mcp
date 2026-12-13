@@ -203,7 +203,8 @@ perfSONAR MCP Server (Python)
     perfSONAR Services
 ```
 
-Both transports expose the same tools and capabilities. The web transport enables:
+Both transports run the same FastMCP server (`perfsonar_mcp.fastmcp_server`), so
+they expose the same tools and capabilities. The web transport enables:
 - Remote access from any HTTP client
 - Multiple concurrent connections
 - Integration with web-based AI applications
