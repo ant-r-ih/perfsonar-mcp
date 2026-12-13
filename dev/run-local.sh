@@ -18,7 +18,7 @@ fi
 
 # The OAuth client secret is the one the blueprint gave the test application
 secret=$(sed -n 's/^PSMCP_CLIENT_SECRET=//p' dev/authentik/.env)
-export PERFSONAR_MCP_AUTH=oidc
+export PERFSONAR_MCP_AUTH_MODE=oidc
 export PERFSONAR_MCP_OIDC_CONFIG_URL=http://localhost:9000/application/o/perfsonar-mcp/.well-known/openid-configuration
 export PERFSONAR_MCP_OIDC_CLIENT_ID=perfsonar-mcp
 export PERFSONAR_MCP_OIDC_CLIENT_SECRET="$secret"

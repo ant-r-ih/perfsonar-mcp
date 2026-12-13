@@ -84,11 +84,11 @@ testpoints use public certificates; without it the settings below apply.
 
 ```bash
 # Default: one shared bearer token
-export PERFSONAR_MCP_AUTH=token
+export PERFSONAR_MCP_AUTH_MODE=bearer
 export PERFSONAR_MCP_AUTH_TOKEN=$(openssl rand -hex 32)
 
 # Or: OpenID Connect login (authentik, Keycloak, ...)
-export PERFSONAR_MCP_AUTH=oidc
+export PERFSONAR_MCP_AUTH_MODE=oidc
 export PERFSONAR_MCP_OIDC_CONFIG_URL=https://idp.example.com/application/o/perfsonar-mcp/.well-known/openid-configuration
 export PERFSONAR_MCP_OIDC_CLIENT_ID=perfsonar-mcp
 export PERFSONAR_MCP_OIDC_CLIENT_SECRET=...

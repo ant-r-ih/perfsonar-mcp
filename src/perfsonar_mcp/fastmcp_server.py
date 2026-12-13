@@ -127,8 +127,8 @@ class _AuthenticatedFastMCP(FastMCP):
     def http_app(self, *args: Any, **kwargs: Any) -> StarletteWithLifespan:
         """Require authentication before creating either web transport.
 
-        PERFSONAR_MCP_AUTH=token (default): one shared bearer token.
-        PERFSONAR_MCP_AUTH=oidc: OpenID Connect login, optionally with a
+        PERFSONAR_MCP_AUTH_MODE=bearer (default): one shared bearer token.
+        PERFSONAR_MCP_AUTH_MODE=oidc: OpenID Connect login, optionally with a
         group check (see perfsonar_mcp.auth).
         """
         if auth_mode() == "oidc":

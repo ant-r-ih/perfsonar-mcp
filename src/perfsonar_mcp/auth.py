@@ -1,9 +1,9 @@
 """
 Authentication for the web transports (Streamable HTTP and SSE).
 
-Two modes, chosen by PERFSONAR_MCP_AUTH:
+Modes, chosen by PERFSONAR_MCP_AUTH_MODE:
 
-- ``token`` (default): one shared bearer token, PERFSONAR_MCP_AUTH_TOKEN.
+- ``bearer`` (default): one shared bearer token, PERFSONAR_MCP_AUTH_TOKEN.
 - ``oidc``: users log in at an OpenID Connect provider (e.g. authentik, Keycloak).
   The server acts as an OAuth proxy (fastmcp OIDCProxy), so MCP clients that
   need dynamic client registration work even when the provider has none: only
@@ -17,7 +17,8 @@ Two modes, chosen by PERFSONAR_MCP_AUTH:
 
 import logging
 import os
-from typing import Any, FrozenSet, Iterable, Optional
+from collections.abc import Iterable
+from typing import Any
 
 from fastmcp.server.auth.auth import AccessToken, TokenVerifier
 from fastmcp.server.auth.oidc_proxy import OIDCProxy
@@ -25,23 +26,25 @@ from fastmcp.server.auth.providers.jwt import JWTVerifier
 
 logger = logging.getLogger(__name__)
 
-AUTH_MODES = ("token", "oidc")
+AUTH_MODES = ("bearer", "oidc")
 
 
 def auth_mode() -> str:
     """The configured authentication mode for the web transports."""
-    mode = os.getenv("PERFSONAR_MCP_AUTH", "token").strip().lower() or "token"
+    mode = os.getenv("PERFSONAR_MCP_AUTH_MODE", "bearer").strip().lower() or "bearer"
     if mode not in AUTH_MODES:
-        raise ValueError(f"PERFSONAR_MCP_AUTH must be one of {', '.join(AUTH_MODES)}: {mode!r}")
+        raise ValueError(
+            f"PERFSONAR_MCP_AUTH_MODE must be one of {', '.join(AUTH_MODES)}: {mode!r}"
+        )
     return mode
 
 
-def parse_list(value: Optional[str], sep: str = ",") -> FrozenSet[str]:
+def parse_list(value: str | None, sep: str = ",") -> frozenset[str]:
     """Comma- (or sep-) separated values, stripped, empty entries dropped."""
     return frozenset(v.strip() for v in (value or "").split(sep)) - {""}
 
 
-def token_user(token: Optional[AccessToken]) -> Optional[str]:
+def token_user(token: AccessToken | None) -> str | None:
     """A printable user name for a validated token, or None."""
     if token is None:
         return None
@@ -52,7 +55,7 @@ def token_user(token: Optional[AccessToken]) -> Optional[str]:
     return token.subject or token.client_id or None
 
 
-def token_groups(claims: dict[str, Any], groups_claim: str) -> FrozenSet[str]:
+def token_groups(claims: dict[str, Any], groups_claim: str) -> frozenset[str]:
     """Group names from a token's claims (a list, or a single string)."""
     groups = claims.get(groups_claim) or []
     if isinstance(groups, str):
@@ -130,7 +133,7 @@ class GroupOIDCProxy(OIDCProxy):
 def _required_env(name: str) -> str:
     value = os.getenv(name, "").strip()
     if not value:
-        raise ValueError(f"{name} must be set when PERFSONAR_MCP_AUTH=oidc")
+        raise ValueError(f"{name} must be set when PERFSONAR_MCP_AUTH_MODE=oidc")
     return value
 
 
@@ -149,9 +152,11 @@ def oidc_auth_from_env() -> GroupOIDCProxy:
         "OIDC auth: provider %s, client %s, %s",
         config_url,
         client_id,
-        f"required groups {', '.join(sorted(groups))}"
-        if groups
-        else "no group check (any user the provider issues a token to)",
+        (
+            f"required groups {', '.join(sorted(groups))}"
+            if groups
+            else "no group check (any user the provider issues a token to)"
+        ),
     )
     return GroupOIDCProxy(
         config_url=config_url,

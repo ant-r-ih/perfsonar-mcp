@@ -79,7 +79,9 @@ async def test_signature_issuer_audience_still_checked(keys):
     v = verifier(keys)
     member = {"groups": ["ps-mcp-users"]}
     assert await v.verify_token(token(other, **member)) is None
-    bad_iss = keys.create_token(issuer="https://evil.example/", audience=AUDIENCE, additional_claims=member)
+    bad_iss = keys.create_token(
+        issuer="https://evil.example/", audience=AUDIENCE, additional_claims=member
+    )
     assert await v.verify_token(bad_iss) is None
     bad_aud = keys.create_token(issuer=ISSUER, audience="someone-else", additional_claims=member)
     assert await v.verify_token(bad_aud) is None
@@ -106,12 +108,12 @@ def test_token_groups_and_parse_list():
 
 
 def test_auth_mode(monkeypatch):
-    monkeypatch.delenv("PERFSONAR_MCP_AUTH", raising=False)
-    assert auth_mode() == "token"
-    monkeypatch.setenv("PERFSONAR_MCP_AUTH", " OIDC ")
+    monkeypatch.delenv("PERFSONAR_MCP_AUTH_MODE", raising=False)
+    assert auth_mode() == "bearer"
+    monkeypatch.setenv("PERFSONAR_MCP_AUTH_MODE", " OIDC ")
     assert auth_mode() == "oidc"
-    monkeypatch.setenv("PERFSONAR_MCP_AUTH", "none")
-    with pytest.raises(ValueError, match="PERFSONAR_MCP_AUTH"):
+    monkeypatch.setenv("PERFSONAR_MCP_AUTH_MODE", "token")
+    with pytest.raises(ValueError, match="PERFSONAR_MCP_AUTH_MODE"):
         auth_mode()
 
 

@@ -1,7 +1,7 @@
 # Local development: OIDC login against a throwaway authentik
 
 This runs perfsonar-mcp on `http://localhost:8000/mcp` with the OIDC login
-(`PERFSONAR_MCP_AUTH=oidc`) against an authentik on `http://localhost:9000`.
+(`PERFSONAR_MCP_AUTH_MODE=oidc`) against an authentik on `http://localhost:9000`.
 It is for development only: the authentik is disposable and holds test users.
 
 ## 1. authentik
