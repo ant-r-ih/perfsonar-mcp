@@ -1,0 +1,5 @@
+# Blueprint for the perfsonar-mcp test objects (dev/authentik/blueprints).
+services:
+  worker:
+    volumes:
+    - ./blueprints:/blueprints/custom:ro

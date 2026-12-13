@@ -102,7 +102,8 @@ neither), and the provider needs a single confidential client with redirect URI
 `<PERFSONAR_MCP_BASE_URL>/auth/callback` and the authorization code and refresh
 token grants. Without `PERFSONAR_MCP_OIDC_REQUIRED_GROUPS`, who may log in is left
 to the provider (for example an application policy). stdio needs no
-authentication.
+authentication. [dev/README.md](dev/README.md) runs the login against a
+throwaway local authentik.
 
 HTTPS certificate verification is enabled by default for the archive, lookup service, and
 pScheduler clients. To trust a custom CA, set `PERFSONAR_CA_BUNDLE` to the path of a PEM CA

@@ -47,3 +47,10 @@ dmypy.json
 
 # Ruff
 .ruff_cache/
+
+# local throwaway authentik
+dev/authentik/.env
+dev/authentik/data/
+dev/authentik/certs/
+dev/authentik/custom-templates/
+dev/mcp.env
