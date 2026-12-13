@@ -28,6 +28,7 @@ logging.basicConfig(
 from fastmcp.server.dependencies import get_access_token
 
 from perfsonar_mcp.auth import auth_mode, oidc_auth_from_env, token_user
+from perfsonar_mcp.archive import ArchiveClient
 from perfsonar_mcp.client import PerfSONARClient
 from perfsonar_mcp.lookup import LookupServiceClient
 from perfsonar_mcp.pscheduler import PSchedulerClient, parse_allowed_hosts
@@ -43,12 +44,13 @@ logger = logging.getLogger(__name__)
 perfsonar_client: Optional[PerfSONARClient] = None
 lookup_client: Optional[LookupServiceClient] = None
 pscheduler_client: Optional[PSchedulerClient] = None
+archive_client: Optional[ArchiveClient] = None
 
 
 @asynccontextmanager
 async def lifespan(app):
     """Initialize and cleanup resources"""
-    global perfsonar_client, lookup_client, pscheduler_client
+    global perfsonar_client, lookup_client, pscheduler_client, archive_client
 
     perfsonar_host = os.getenv("PERFSONAR_HOST")
     if not perfsonar_host:
@@ -66,6 +68,17 @@ async def lifespan(app):
 
     # Initialize clients
     perfsonar_client = PerfSONARClient(PerfSONARConfig(host=perfsonar_host))
+    archive_url = os.getenv("PERFSONAR_ARCHIVE_URL", "").strip()
+    if archive_url:
+        archive_client = ArchiveClient(
+            archive_url,
+            os.getenv("PERFSONAR_ARCHIVE_USER", "").strip() or None,
+            os.getenv("PERFSONAR_ARCHIVE_PASSWORD") or None,
+            ca_bundle=os.getenv("PERFSONAR_ARCHIVE_CA_BUNDLE", "").strip() or None,
+        )
+        logger.info(f"Measurement archive: {archive_url}")
+    else:
+        logger.info("No measurement archive configured (PERFSONAR_ARCHIVE_URL)")
     lookup_client = LookupServiceClient(lookup_service_url)
     pscheduler_client = PSchedulerClient(
         pscheduler_url, parse_allowed_hosts(os.getenv("PSCHEDULER_ALLOWED_HOSTS"))
@@ -77,6 +90,8 @@ async def lifespan(app):
     logger.info("Cleaning up resources")
     if perfsonar_client:
         await perfsonar_client.close()
+    if archive_client:
+        await archive_client.close()
     if lookup_client:
         await lookup_client.close()
     if pscheduler_client:
@@ -140,10 +155,10 @@ Available capabilities:
 )
 
 
-# Measurement Archive Tools
+# Measurement Archive Tools (perfSONAR 4: esmond)
 
 
-@mcp.tool()
+@mcp.tool(tags={"archive-esmond"}, annotations={"readOnlyHint": True})
 async def query_measurements(
     source: Optional[str] = None,
     destination: Optional[str] = None,
@@ -174,7 +189,7 @@ async def query_measurements(
     return json.dumps([r.model_dump(by_alias=True) for r in results], indent=2)
 
 
-@mcp.tool()
+@mcp.tool(tags={"archive-esmond"}, annotations={"readOnlyHint": True})
 async def get_measurement_data(
     metadataKey: str,
     eventType: str,
@@ -205,7 +220,7 @@ async def get_measurement_data(
     return json.dumps([r.model_dump() for r in results], indent=2)
 
 
-@mcp.tool()
+@mcp.tool(tags={"archive-esmond"}, annotations={"readOnlyHint": True})
 async def get_throughput(
     source: str,
     destination: str,
@@ -227,7 +242,7 @@ async def get_throughput(
     return json.dumps([r.model_dump(by_alias=True) for r in results], indent=2)
 
 
-@mcp.tool()
+@mcp.tool(tags={"archive-esmond"}, annotations={"readOnlyHint": True})
 async def get_latency(
     source: str,
     destination: str,
@@ -249,7 +264,7 @@ async def get_latency(
     return json.dumps([r.model_dump(by_alias=True) for r in results], indent=2)
 
 
-@mcp.tool()
+@mcp.tool(tags={"archive-esmond"}, annotations={"readOnlyHint": True})
 async def get_packet_loss(
     source: str,
     destination: str,
@@ -271,7 +286,7 @@ async def get_packet_loss(
     return json.dumps([r.model_dump(by_alias=True) for r in results], indent=2)
 
 
-@mcp.tool()
+@mcp.tool(tags={"archive-esmond"}, annotations={"readOnlyHint": True})
 async def get_available_event_types(
     source: Optional[str] = None,
     destination: Optional[str] = None,
@@ -287,6 +302,69 @@ async def get_available_event_types(
     """
     results = await perfsonar_client.get_available_event_types(source, destination)
     return json.dumps(results, indent=2)
+
+
+# Measurement Archive Tools (perfSONAR 5: OpenSearch)
+
+
+def _archive() -> ArchiveClient:
+    if archive_client is None:
+        raise ValueError(
+            "No measurement archive configured: set PERFSONAR_ARCHIVE_URL "
+            "(e.g. https://archive.example.org/opensearch), PERFSONAR_ARCHIVE_USER "
+            "and PERFSONAR_ARCHIVE_PASSWORD"
+        )
+    return archive_client
+
+
+@mcp.tool(tags={"archive-opensearch"}, annotations={"readOnlyHint": True})
+async def list_archive_hosts(testType: str = "rtt", hours: float = 24) -> str:
+    """List source and destination host names recorded in the measurement archive.
+
+    The archive records hosts by the names the tests used (e.g. 'ps1' and
+    'ps1-100g.example.net' are different meshes). Use these exact names for
+    get_archive_results.
+
+    Args:
+        testType: throughput, rtt, latencybg or trace (default: rtt)
+        hours: How far back to look (default: 24)
+
+    Returns:
+        JSON with sources and destinations, each with a result count
+    """
+    return json.dumps(await _archive().hosts(testType, hours), indent=2)
+
+
+@mcp.tool(tags={"archive-opensearch"}, annotations={"readOnlyHint": True})
+async def get_archive_results(
+    testType: str,
+    source: Optional[str] = None,
+    dest: Optional[str] = None,
+    hours: float = 24,
+    limit: int = 20,
+    ipVersion: Optional[int] = None,
+) -> str:
+    """Get recent measurement results from the archive, newest first, with a summary.
+
+    Test types and units: throughput (Mbit/s, retransmits), rtt (ping, ms,
+    loss), latencybg (one-way delay from the regular latency tests, ms, loss,
+    clock error), trace (hops).
+
+    Args:
+        testType: throughput, rtt, latencybg or trace
+        source: Exact source host name as recorded (see list_archive_hosts)
+        dest: Exact destination host name as recorded
+        hours: How far back to look (default: 24, max: 744)
+        limit: Number of most recent results to list (default: 20, max: 200);
+            the summary covers all matching results
+        ipVersion: 4 or 6 to restrict to one address family
+
+    Returns:
+        JSON with count, summary (mean/min/max, loss, failures) and results
+    """
+    return json.dumps(
+        await _archive().results(testType, source, dest, hours, limit, ipVersion), indent=2
+    )
 
 
 # Lookup Service Tools
@@ -509,11 +587,31 @@ async def get_test_result(runUrl: str) -> str:
 # Resources
 
 
-@mcp.resource("perfsonar://archive")
+@mcp.resource("perfsonar://archive", tags={"archive-esmond"})
 async def get_archive() -> str:
     """Get overview of the perfSONAR measurement archive"""
     measurements = await perfsonar_client.query_measurements()
     return json.dumps([m.model_dump(by_alias=True) for m in measurements], indent=2)
+
+
+# Archive backend: only the tools that can work are offered
+
+
+def archive_backend() -> str:
+    """'opensearch' when PERFSONAR_ARCHIVE_URL is set (perfSONAR 5), else 'esmond'."""
+    return "opensearch" if os.getenv("PERFSONAR_ARCHIVE_URL", "").strip() else "esmond"
+
+
+def select_archive_tools() -> str:
+    """Show the archive tools of the configured backend and hide the other ones."""
+    backend = archive_backend()
+    other = "esmond" if backend == "opensearch" else "opensearch"
+    mcp.enable(tags={f"archive-{backend}"})
+    mcp.disable(tags={f"archive-{other}"})
+    return backend
+
+
+select_archive_tools()
 
 
 def main():
