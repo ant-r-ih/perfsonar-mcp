@@ -45,6 +45,9 @@ async def test_fastmcp_tools_registered():
         "schedule_rtt_test",
         "get_test_status",
         "get_test_result",
+        "schedule_trace_test",
+        "get_schedule",
+        "cancel_test",
     ]
     
     for tool in expected_tools:

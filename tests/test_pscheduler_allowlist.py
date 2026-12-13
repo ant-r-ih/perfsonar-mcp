@@ -21,7 +21,9 @@ def requests(monkeypatch) -> list[httpx.Request]:
         if request.method == "POST":
             return httpx.Response(200, json=f"https://{request.url.host}/pscheduler/tasks/task-1")
         if request.url.path.endswith("/runs"):
-            return httpx.Response(200, json=[f"{TASK_URL}/runs/run-1"])
+            return httpx.Response(
+                200, json=[f"https://{request.url.host}/pscheduler/tasks/task-1/runs/run-1"]
+            )
         return httpx.Response(
             200, json={"state": "finished", "result": {"succeeded": True, "result": {"v": 1}}}
         )
@@ -58,14 +60,19 @@ async def test_schedule_on_listed_host_posts_to_that_host(requests) -> None:
     client = PSchedulerClient(BASE, allowed_hosts={"listed.example"})
     result = await client.schedule_latency_test("Listed.Example", "dest.example")
     assert result.task == TASK_URL
-    assert [str(r.url) for r in requests] == ["https://listed.example/pscheduler/tasks"]
+    assert result.run == f"{TASK_URL}/runs/run-1"
+    assert [(r.method, str(r.url)) for r in requests] == [
+        ("POST", "https://listed.example/pscheduler/tasks"),
+        ("GET", f"{TASK_URL}/runs"),
+    ]
 
 
 @pytest.mark.asyncio
 async def test_schedule_on_base_host_needs_no_allowlist(requests) -> None:
     client = PSchedulerClient(BASE)
     await client.schedule_throughput_test("base.example", "dest.example")
-    assert [str(r.url) for r in requests] == ["https://base.example/pscheduler/tasks"]
+    assert str(requests[0].url) == "https://base.example/pscheduler/tasks"
+    assert all(r.url.host == "base.example" for r in requests)
 
 
 @pytest.mark.parametrize(
@@ -74,6 +81,7 @@ async def test_schedule_on_base_host_needs_no_allowlist(requests) -> None:
         lambda c: c.schedule_throughput_test(None, "anywhere.example"),
         lambda c: c.schedule_latency_test(None, "anywhere.example"),
         lambda c: c.schedule_rtt_test("anywhere.example"),
+        lambda c: c.schedule_trace_test("anywhere.example"),
     ],
 )
 @pytest.mark.asyncio
@@ -85,14 +93,33 @@ async def test_no_source_runs_on_base_host_not_on_dest(requests, call) -> None:
     assert "source" not in __import__("json").loads(requests[0].content)["test"]["spec"]
 
 
+@pytest.mark.parametrize(
+    "call, test_type",
+    [
+        (lambda c: c.schedule_rtt_test("dest.example", source="listed.example"), "rtt"),
+        (lambda c: c.schedule_trace_test("dest.example", source="listed.example"), "trace"),
+    ],
+)
 @pytest.mark.asyncio
-async def test_rtt_runs_on_source(requests) -> None:
+async def test_rtt_and_trace_run_on_source(requests, call, test_type) -> None:
     client = PSchedulerClient(BASE, allowed_hosts={"listed.example"})
-    await client.schedule_rtt_test("dest.example", source="listed.example")
+    result = await call(client)
     post = requests[0]
     assert str(post.url) == "https://listed.example/pscheduler/tasks"
-    spec = __import__("json").loads(post.content)["test"]["spec"]
-    assert spec["source"] == "listed.example" and spec["dest"] == "dest.example"
+    body = __import__("json").loads(post.content)
+    assert body["test"] == {
+        "type": test_type,
+        "spec": {"source": "listed.example", "dest": "dest.example", **({"count": 10, "interval": "PT1S"} if test_type == "rtt" else {})},
+    }
+    assert result.run == f"{TASK_URL}/runs/run-1"
+
+
+@pytest.mark.asyncio
+async def test_reference_is_sent_with_the_task(requests) -> None:
+    client = PSchedulerClient(BASE, allowed_hosts={"listed.example"})
+    ref = {"perfsonar-mcp": {"user": "alice"}}
+    await client.schedule_rtt_test("dest.example", source="listed.example", reference=ref)
+    assert __import__("json").loads(requests[0].content)["reference"] == ref
 
 
 @pytest.mark.parametrize(
@@ -102,13 +129,48 @@ async def test_rtt_runs_on_source(requests) -> None:
         lambda c: c.schedule_latency_test("other.example", "dest.example"),
         lambda c: c.schedule_rtt_test("dest.example", source="other.example"),
         lambda c: c.schedule_rtt_test("dest.example", source="listed.example/x?"),
+        lambda c: c.schedule_trace_test("dest.example", source="other.example"),
+        lambda c: c.get_schedule("other.example"),
+        lambda c: c.cancel_task("https://other.example/pscheduler/tasks/00000000-0000-0000-0000-000000000000"),
     ],
 )
 @pytest.mark.asyncio
 async def test_schedule_on_unlisted_host_is_refused_without_a_request(requests, call) -> None:
     client = PSchedulerClient(BASE, allowed_hosts={"listed.example"})
-    with pytest.raises(ValueError, match="not an allowed pScheduler host"):
+    with pytest.raises(ValueError, match="not an allowed pScheduler host|not on an allowed origin"):
         await call(client)
+    assert requests == []
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        f"{TASK_URL}",  # not a UUID task id
+        "https://listed.example/pscheduler/tasks/00000000-0000-0000-0000-000000000000/runs/x",
+        "https://listed.example/pscheduler/schedule",
+    ],
+)
+@pytest.mark.asyncio
+async def test_cancel_only_deletes_task_urls(requests, url) -> None:
+    client = PSchedulerClient(BASE, allowed_hosts={"listed.example"})
+    with pytest.raises(ValueError):
+        await client.cancel_task(url)
+    assert requests == []
+
+
+@pytest.mark.asyncio
+async def test_cancel_deletes_the_task(requests) -> None:
+    client = PSchedulerClient(BASE, allowed_hosts={"listed.example"})
+    url = "https://listed.example/pscheduler/tasks/0f4e6a8b-1c2d-4e5f-8a9b-0c1d2e3f4a5b"
+    assert await client.cancel_task(url) is True
+    assert [(r.method, str(r.url)) for r in requests] == [("DELETE", url)]
+
+
+@pytest.mark.parametrize("hours", [0, -1, 25])
+@pytest.mark.asyncio
+async def test_schedule_window_is_bounded(requests, hours) -> None:
+    with pytest.raises(ValueError, match="hours"):
+        await PSchedulerClient(BASE).get_schedule(hours=hours)
     assert requests == []
 
 

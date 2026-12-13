@@ -25,7 +25,9 @@ logging.basicConfig(
     stream=sys.stderr,
 )
 
-from perfsonar_mcp.auth import auth_mode, oidc_auth_from_env
+from fastmcp.server.dependencies import get_access_token
+
+from perfsonar_mcp.auth import auth_mode, oidc_auth_from_env, token_user
 from perfsonar_mcp.client import PerfSONARClient
 from perfsonar_mcp.lookup import LookupServiceClient
 from perfsonar_mcp.pscheduler import PSchedulerClient, parse_allowed_hosts
@@ -331,6 +333,19 @@ async def find_pscheduler_services(
 # pScheduler Tools
 
 
+def _requester(tool: str, **args: Any) -> dict:
+    """Log who called a write tool and return the task reference that records it."""
+    try:
+        user = token_user(get_access_token())
+    except Exception:
+        user = None
+    logger.info("audit: %s by %s %s", tool, user or "unauthenticated", json.dumps(args))
+    ref: dict = {"tool": tool}
+    if user:
+        ref["user"] = user
+    return {"perfsonar-mcp": ref}
+
+
 @mcp.tool()
 async def schedule_throughput_test(
     dest: str,
@@ -349,7 +364,10 @@ async def schedule_throughput_test(
     Returns:
         JSON string with test details including run URL for status checks
     """
-    result = await pscheduler_client.schedule_throughput_test(source, dest, duration, slip)
+    ref = _requester("schedule_throughput_test", source=source, dest=dest, duration=duration)
+    result = await pscheduler_client.schedule_throughput_test(
+        source, dest, duration, slip, reference=ref
+    )
     return json.dumps(result.model_dump(), indent=2)
 
 
@@ -373,8 +391,9 @@ async def schedule_latency_test(
     Returns:
         JSON string with test details including run URL for status checks
     """
+    ref = _requester("schedule_latency_test", source=source, dest=dest, packetCount=packetCount)
     result = await pscheduler_client.schedule_latency_test(
-        source, dest, packetCount, packetInterval, slip
+        source, dest, packetCount, packetInterval, slip, reference=ref
     )
     return json.dumps(result.model_dump(), indent=2)
 
@@ -395,10 +414,65 @@ async def schedule_rtt_test(
         source: Host that sends the pings (default: the configured perfSONAR host)
 
     Returns:
-        JSON string with test details including run URL for status checks
+        JSON string with the task URL and the run URL for status checks
     """
-    result = await pscheduler_client.schedule_rtt_test(dest, count, slip, source=source)
+    ref = _requester("schedule_rtt_test", source=source, dest=dest, count=count)
+    result = await pscheduler_client.schedule_rtt_test(
+        dest, count, slip, source=source, reference=ref
+    )
     return json.dumps(result.model_dump(), indent=2)
+
+
+@mcp.tool()
+async def schedule_trace_test(
+    dest: str,
+    source: Optional[str] = None,
+    slip: str = "PT10M",
+) -> str:
+    """Schedule a trace (traceroute) test from source to dest using pScheduler.
+
+    Args:
+        dest: Destination host for the test
+        source: Host that runs the trace (default: the configured perfSONAR host)
+        slip: Schedule slip time in ISO 8601 format (e.g., 'PT10M' for 10 minutes)
+
+    Returns:
+        JSON string with the task URL and the run URL for status checks
+    """
+    ref = _requester("schedule_trace_test", source=source, dest=dest)
+    result = await pscheduler_client.schedule_trace_test(dest, source, slip, reference=ref)
+    return json.dumps(result.model_dump(), indent=2)
+
+
+@mcp.tool(annotations={"readOnlyHint": True})
+async def get_schedule(host: Optional[str] = None, hours: float = 1.0) -> str:
+    """List runs on a host's pScheduler schedule, from now for the given hours.
+
+    Use it before a throughput test to avoid overlapping the regular mesh tests.
+
+    Args:
+        host: pScheduler host (default: the configured perfSONAR host)
+        hours: How far ahead to look, up to 24 (default: 1)
+
+    Returns:
+        JSON list of runs: start, end, state, test type, source, dest, tool, task URL
+    """
+    return json.dumps(await pscheduler_client.get_schedule(host, hours), indent=2)
+
+
+@mcp.tool(annotations={"destructiveHint": True})
+async def cancel_test(taskUrl: str) -> str:
+    """Cancel (delete) a pScheduler task, e.g. one scheduled by mistake.
+
+    Args:
+        taskUrl: Task URL from the test scheduling response
+
+    Returns:
+        JSON with the cancelled task URL
+    """
+    _requester("cancel_test", taskUrl=taskUrl)
+    await pscheduler_client.cancel_task(taskUrl)
+    return json.dumps({"cancelled": taskUrl})
 
 
 @mcp.tool()
