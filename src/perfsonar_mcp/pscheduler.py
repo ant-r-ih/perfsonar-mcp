@@ -281,6 +281,8 @@ class PSchedulerClient:
         duration: str = "PT30S",
         slip: str = THROUGHPUT_SLIP,
         reference: Optional[Dict[str, Any]] = None,
+        ip_version: Optional[int] = None,
+        parallel: Optional[int] = None,
     ) -> PSchedulerTaskResponse:
         """
         Schedule a throughput test
@@ -294,6 +296,8 @@ class PSchedulerClient:
             duration: Test duration in ISO 8601 format (e.g., PT30S for 30 seconds)
             slip: Schedule slip time in ISO 8601 format (e.g., PT10M for 10 minutes)
             reference: Free-form JSON stored with the task (e.g. who asked for it)
+            ip_version: 4 or 6 to force the address family (None: as resolved)
+            parallel: Number of parallel TCP streams, 1-16 (None: the tool's default, 1)
 
         Returns:
             Task response
@@ -301,9 +305,11 @@ class PSchedulerClient:
         logger.info(
             f"Scheduling throughput test from {source or 'base host'} to {dest} with duration {duration}"
         )
-        spec = ThroughputTestSpec(source=source, dest=dest, duration=duration)
+        spec = ThroughputTestSpec(
+            source=source, dest=dest, duration=duration, ip_version=ip_version, parallel=parallel
+        )
         return await self._schedule(
-            "throughput", spec.model_dump(exclude_none=True), source, slip, reference
+            "throughput", spec.model_dump(by_alias=True, exclude_none=True), source, slip, reference
         )
 
     async def schedule_latency_test(
@@ -314,6 +320,7 @@ class PSchedulerClient:
         packet_interval: float = 0.1,
         slip: str = "PT10M",
         reference: Optional[Dict[str, Any]] = None,
+        ip_version: Optional[int] = None,
     ) -> PSchedulerTaskResponse:
         """
         Schedule a latency (one-way delay) test
@@ -325,6 +332,7 @@ class PSchedulerClient:
             packet_interval: Interval between packets in seconds
             slip: Schedule slip time in ISO 8601 format (e.g., PT10M for 10 minutes)
             reference: Free-form JSON stored with the task
+            ip_version: 4 or 6 to force the address family (None: as resolved)
 
         Returns:
             Task response
@@ -333,7 +341,11 @@ class PSchedulerClient:
             f"Scheduling latency test from {source or 'base host'} to {dest} ({packet_count} packets)"
         )
         spec = LatencyTestSpec(
-            source=source, dest=dest, packet_count=packet_count, packet_interval=packet_interval
+            source=source,
+            dest=dest,
+            packet_count=packet_count,
+            packet_interval=packet_interval,
+            ip_version=ip_version,
         )
         return await self._schedule(
             "latency", spec.model_dump(by_alias=True, exclude_none=True), source, slip, reference
@@ -346,6 +358,7 @@ class PSchedulerClient:
         slip: str = "PT10M",
         source: Optional[str] = None,
         reference: Optional[Dict[str, Any]] = None,
+        ip_version: Optional[int] = None,
     ) -> PSchedulerTaskResponse:
         """
         Schedule an RTT (round-trip time, ping) test from source to dest
@@ -359,13 +372,16 @@ class PSchedulerClient:
             slip: Schedule slip time in ISO 8601 format (e.g., PT10M for 10 minutes)
             source: Host that sends the pings (None for the base host)
             reference: Free-form JSON stored with the task
+            ip_version: 4 or 6 to force the address family (None: as resolved)
 
         Returns:
             Task response
         """
         logger.info(f"Scheduling RTT test from {source or 'base host'} to {dest} ({count} pings)")
-        spec = RTTTestSpec(source=source, dest=dest, count=count)
-        return await self._schedule("rtt", spec.model_dump(exclude_none=True), source, slip, reference)
+        spec = RTTTestSpec(source=source, dest=dest, count=count, ip_version=ip_version)
+        return await self._schedule(
+            "rtt", spec.model_dump(by_alias=True, exclude_none=True), source, slip, reference
+        )
 
     async def schedule_trace_test(
         self,
@@ -373,6 +389,7 @@ class PSchedulerClient:
         source: Optional[str] = None,
         slip: str = "PT10M",
         reference: Optional[Dict[str, Any]] = None,
+        ip_version: Optional[int] = None,
     ) -> PSchedulerTaskResponse:
         """
         Schedule a trace (traceroute) test from source to dest
@@ -382,14 +399,15 @@ class PSchedulerClient:
             source: Host that runs the trace (None for the base host)
             slip: Schedule slip time in ISO 8601 format (e.g., PT10M for 10 minutes)
             reference: Free-form JSON stored with the task
+            ip_version: 4 or 6 to force the address family (None: as resolved)
 
         Returns:
             Task response
         """
         logger.info(f"Scheduling trace test from {source or 'base host'} to {dest}")
-        spec = TraceTestSpec(source=source, dest=dest)
+        spec = TraceTestSpec(source=source, dest=dest, ip_version=ip_version)
         return await self._schedule(
-            "trace", spec.model_dump(exclude_none=True), source, slip, reference
+            "trace", spec.model_dump(by_alias=True, exclude_none=True), source, slip, reference
         )
 
     async def get_schedule(self, host: Optional[str] = None, hours: float = 1.0) -> List[Dict[str, Any]]:

@@ -208,10 +208,10 @@ For web-based access, use an MCP client that can send a custom bearer
 - `find_pscheduler_services` - Find pScheduler
 
 ### pScheduler (8)
-- `schedule_throughput_test` - Run throughput test (default slip 30 min)
-- `schedule_latency_test` - Run latency test
-- `schedule_rtt_test` - Run RTT (ping) test from a source
-- `schedule_trace_test` - Run traceroute from a source
+- `schedule_throughput_test` - Run throughput test (`ipVersion` 4/6, `parallel` 1-16 streams; default slip 30 min)
+- `schedule_latency_test` - Run latency test (`ipVersion`)
+- `schedule_rtt_test` - Run RTT (ping) test from a source (`ipVersion`)
+- `schedule_trace_test` - Run traceroute from a source (`ipVersion`)
 - `get_schedule` - Upcoming runs on a host (avoid overlapping regular tests)
 - `cancel_test` - Cancel a task
 - `get_test_status` - Check status; `errors` says why a run failed or never started
@@ -223,7 +223,9 @@ tools wait up to 30 s for it and otherwise return only the task URL.
 
 A busy node (public nodes run throughput tests every few minutes) can make a
 run a "Non-Starter" ("too many scheduling conflicts"): schedule it again with a
-longer slip or a shorter duration.
+longer slip or a shorter duration. On a long path one TCP stream is often
+limited by the receiver's window (window / RTT); use `parallel` to see what
+the path carries.
 
 ## 💡 Example Queries
 

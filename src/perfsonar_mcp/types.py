@@ -2,9 +2,11 @@
 Type definitions for perfSONAR MCP server
 """
 
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Literal, Optional, Union
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+
+IPVersion = Literal[4, 6]
 
 
 # Configuration types
@@ -192,17 +194,24 @@ class PSchedulerResult(BaseModel):
 class ThroughputTestSpec(BaseModel):
     """Specification for a throughput test"""
 
+    model_config = ConfigDict(populate_by_name=True)
+
     source: Optional[str] = None
     dest: str
     duration: Optional[str] = "PT30S"  # ISO 8601 duration
     interval: Optional[str] = None
+    parallel: Optional[int] = Field(default=None, ge=1, le=16)  # TCP streams
+    ip_version: Optional[IPVersion] = Field(default=None, alias="ip-version")
 
 
 class TraceTestSpec(BaseModel):
     """Specification for a trace (traceroute) test"""
 
+    model_config = ConfigDict(populate_by_name=True)
+
     source: Optional[str] = None
     dest: str
+    ip_version: Optional[IPVersion] = Field(default=None, alias="ip-version")
 
 
 class LatencyTestSpec(BaseModel):
@@ -214,12 +223,16 @@ class LatencyTestSpec(BaseModel):
     dest: str
     packet_count: Optional[int] = Field(default=600, alias="packet-count")
     packet_interval: Optional[float] = Field(default=0.1, alias="packet-interval")
+    ip_version: Optional[IPVersion] = Field(default=None, alias="ip-version")
 
 
 class RTTTestSpec(BaseModel):
     """Specification for an RTT test"""
 
+    model_config = ConfigDict(populate_by_name=True)
+
     source: Optional[str] = None
     dest: str
     count: Optional[int] = 10
     interval: Optional[str] = "PT1S"
+    ip_version: Optional[IPVersion] = Field(default=None, alias="ip-version")

@@ -1,6 +1,6 @@
 """Tests built from what pScheduler 5 really returned (2026-12-13).
 
-A throughput test to a busy remote node 166 ms away showed three problems:
+A throughput test to a busy remote node 166 ms away showed four problems:
 
 1. the first attempt never ran: the run was a "nonstart" with
    "Gave up after too many scheduling conflicts." (slip PT10M, busy
@@ -9,7 +9,8 @@ A throughput test to a busy remote node 166 ms away showed three problems:
    first run appears after more than the 5 s that were waited;
 3. get_test_result returned ``result: null`` and the whole iperf3 report in
    ``diags``: a merged result has ``summary``/``intervals`` at the top level,
-   not under ``result``.
+   not under ``result``;
+4. there was no way to ask for IPv6 or for parallel streams.
 
 The fixtures keep the shape of the real results; hosts and addresses are
 replaced by example names and documentation prefixes.
@@ -369,3 +370,65 @@ async def test_without_run_url_the_task_url_can_be_used(scheduler, monkeypatch) 
     assert status["state"] == "finished" and status["run"] == RUN
     result = json.loads(await fastmcp_server.get_test_result(TASK))
     assert result["summary"]["receiver_mbps"] == 793.5
+
+
+# 4. IP version and parallel streams ----------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_throughput_ip_version_and_parallel_reach_the_spec(scheduler) -> None:
+    await fastmcp_server.schedule_throughput_test(
+        "dest.example", source=BASE_HOST, duration="PT20S", ipVersion=6, parallel=4
+    )
+    spec = scheduler["posts"][0]["test"]["spec"]
+    assert spec == {
+        "source": BASE_HOST,
+        "dest": "dest.example",
+        "duration": "PT20S",
+        "parallel": 4,
+        "ip-version": 6,
+    }
+
+
+@pytest.mark.asyncio
+async def test_defaults_leave_ip_version_and_parallel_out(scheduler) -> None:
+    await fastmcp_server.schedule_throughput_test("dest.example")
+    spec = scheduler["posts"][0]["test"]["spec"]
+    assert "ip-version" not in spec and "parallel" not in spec
+
+
+@pytest.mark.parametrize(
+    ("tool", "kwargs", "test_type"),
+    [
+        ("schedule_rtt_test", {}, "rtt"),
+        ("schedule_trace_test", {}, "trace"),
+        ("schedule_latency_test", {}, "latency"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_other_tests_take_ip_version(scheduler, tool, kwargs, test_type) -> None:
+    await getattr(fastmcp_server, tool)("dest.example", ipVersion=4, **kwargs)
+    test = scheduler["posts"][0]["test"]
+    assert test["type"] == test_type
+    assert test["spec"]["ip-version"] == 4
+
+
+@pytest.mark.parametrize(
+    "kwargs", [{"ip_version": 5}, {"ip_version": 0}, {"parallel": 0}, {"parallel": 17}]
+)
+@pytest.mark.asyncio
+async def test_bad_options_are_refused_before_posting(scheduler, kwargs) -> None:
+    with pytest.raises(ValueError):
+        await fastmcp_server.pscheduler_client.schedule_throughput_test(
+            None, "dest.example", **kwargs
+        )
+    assert scheduler["posts"] == []
+
+
+@pytest.mark.asyncio
+async def test_tool_schema_limits_the_options() -> None:
+    tools = {t.name: t for t in await fastmcp_server.mcp.list_tools()}
+    props = tools["schedule_throughput_test"].parameters["properties"]
+    assert json.dumps(props["ipVersion"]).count("4") and json.dumps(props["ipVersion"]).count("6")
+    parallel = json.dumps(props["parallel"])
+    assert '"minimum": 1' in parallel and '"maximum": 16' in parallel
